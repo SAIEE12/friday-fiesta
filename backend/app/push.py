@@ -110,20 +110,39 @@ def send_to_audience(
     ttl: int = 7200,
     tag: str | None = None,
     created_by: str = "admin",
+    important: bool = False,
 ) -> NotificationLog:
     subs = resolve_audience_subscriptions(db, audience)
     sent_count = 0
     failed_count = 0
 
+    log = NotificationLog(
+        kind=kind,
+        title=title,
+        body=body,
+        audience=audience,
+        created_by=created_by,
+        important=important,
+        sent_count=0,
+        failed_count=0,
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+
     if is_push_configured() and subs:
         payload_json = json.dumps(
             {
+                "id": log.id,
+                "kind": kind,
                 "title": title,
                 "body": body,
+                "important": important,
+                "sentAt": log.created_at.isoformat(),
                 "icon": "/icon-192.png",
                 "badge": "/icon-192.png",
                 "tag": tag or kind,
-                "data": {"url": url},
+                "data": {"id": log.id, "url": url},
             }
         )
         urgency = "high" if kind == "snacks_ready" else "normal"
@@ -153,16 +172,8 @@ def send_to_audience(
                     if sub.failed_count >= 5:
                         sub.is_active = False
 
-    log = NotificationLog(
-        kind=kind,
-        title=title,
-        body=body,
-        audience=audience,
-        created_by=created_by,
-        sent_count=sent_count,
-        failed_count=failed_count,
-    )
-    db.add(log)
+    log.sent_count = sent_count
+    log.failed_count = failed_count
     db.commit()
     db.refresh(log)
     return log
