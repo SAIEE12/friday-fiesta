@@ -9,7 +9,7 @@ function ogCrawlerMiddleware(): Plugin {
         const ua = req.headers["user-agent"] || "";
         const url = (req.url || "").split("?")[0];
         if (
-          (url === "/" || url === "/play") &&
+          (url === "/" || url === "/play" || url === "/fun-friday") &&
           /(WhatsApp|facebookexternalhit|Twitterbot|Slackbot|TelegramBot|LinkedInBot)/i.test(ua)
         ) {
           try {
