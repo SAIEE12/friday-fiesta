@@ -640,19 +640,17 @@ def push_unsubscribe(payload: dict, db: Session = Depends(get_db)):
 
 
 @app.get("/api/announcements/latest")
-def latest_announcement(db: Session = Depends(get_db)):
+def latest_announcement(since: int | None = None, db: Session = Depends(get_db)):
     from datetime import timedelta
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
-    row = (
-        db.query(NotificationLog)
-        .filter(
-            NotificationLog.kind.in_(["snacks_ready", "custom"]),
-            NotificationLog.created_at >= cutoff,
-        )
-        .order_by(NotificationLog.created_at.desc())
-        .first()
+    q = db.query(NotificationLog).filter(
+        NotificationLog.kind.in_(["snacks_ready", "custom"]),
+        NotificationLog.created_at >= cutoff,
     )
+    if since is not None:
+        q = q.filter(NotificationLog.id > since)
+    row = q.order_by(NotificationLog.created_at.desc()).first()
     if not row:
         return None
     return {
@@ -660,8 +658,19 @@ def latest_announcement(db: Session = Depends(get_db)):
         "kind": row.kind,
         "title": row.title,
         "body": row.body,
+        "important": row.important,
+        "sent_at": row.created_at,
         "created_at": row.created_at,
     }
+
+
+@app.post("/api/announcements/{notif_id}/ack")
+def ack_announcement(notif_id: int, db: Session = Depends(get_db)):
+    row = db.query(NotificationLog).filter(NotificationLog.id == notif_id).first()
+    if row:
+        row.ack_count += 1
+        db.commit()
+    return {"ok": True}
 
 
 @app.post("/api/admin/notify")
@@ -704,6 +713,7 @@ def admin_send_notify(payload: dict, db: Session = Depends(get_db), _: dict = De
     if recent:
         raise HTTPException(status_code=429, detail="Already sent in the last 60 seconds. Please wait.")
 
+    important = bool(payload.get("important", kind == "snacks_ready"))
     log = send_to_audience(
         db=db,
         kind=kind,
@@ -714,6 +724,7 @@ def admin_send_notify(payload: dict, db: Session = Depends(get_db), _: dict = De
         ttl=7200,
         tag=tag,
         created_by="admin",
+        important=important,
     )
     return {
         "id": log.id,
@@ -765,6 +776,8 @@ def admin_notify_history(db: Session = Depends(get_db), _: dict = Depends(requir
             "audience": r.audience,
             "sent_count": r.sent_count,
             "failed_count": r.failed_count,
+            "ack_count": r.ack_count,
+            "important": r.important,
             "created_at": r.created_at,
         }
         for r in rows
