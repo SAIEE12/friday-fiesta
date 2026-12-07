@@ -34,11 +34,19 @@ from .models import (
     GameScore,
     GameSetting,
     Notification,
+    NotificationLog,
     Poll,
+    PushSubscription,
     Setting,
     Vote,
 )
 from .notifier import Notifier
+from .push import (
+    is_push_configured,
+    is_valid_push_endpoint,
+    resolve_audience_subscriptions,
+    send_to_audience,
+)
 from .scheduler import start_scheduler, stop_scheduler
 from .schemas import (
     AdminLoginRequest,
@@ -293,7 +301,11 @@ def get_current_fun_friday(db: Session = Depends(get_db)):
     ensure_auto_fun_friday(db, today)
     ff = (
         db.query(FunFriday)
-        .filter(FunFriday.event_date >= today, FunFriday.is_cancelled == False)  # noqa: E712
+        .filter(
+            FunFriday.event_date >= today,
+            FunFriday.is_cancelled == False,  # noqa: E712
+            FunFriday.announced == True,  # noqa: E712
+        )
         .order_by(FunFriday.event_date.asc())
         .first()
     )
@@ -566,6 +578,211 @@ def admin_log_share(db: Session = Depends(get_db), _: dict = Depends(require_adm
     db.add(Notification(type="share", message=f"Poll link shared, {t_str}", is_read=False))
     db.commit()
     return {"ok": True, "time": t_str}
+
+
+# ─── WEB PUSH & ANNOUNCEMENTS ──────────────────────────────────────────────────
+
+
+@app.get("/api/push/public-key")
+def push_public_key():
+    return {
+        "enabled": is_push_configured(),
+        "public_key": settings.VAPID_PUBLIC_KEY or None,
+    }
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(payload: dict, request: Request, db: Session = Depends(get_db)):
+    endpoint = str(payload.get("endpoint", "")).strip()
+    keys = payload.get("keys") or {}
+    p256dh = str(keys.get("p256dh", "")).strip()
+    auth = str(keys.get("auth", "")).strip()
+    emp_id = payload.get("employee_id")
+
+    if not endpoint or not p256dh or not auth:
+        raise HTTPException(status_code=400, detail="Invalid push subscription")
+    if not is_valid_push_endpoint(endpoint):
+        raise HTTPException(status_code=400, detail="Unsupported push endpoint")
+
+    ua = (request.headers.get("user-agent") or "")[:250]
+    existing = db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).first()
+    if existing:
+        existing.p256dh = p256dh
+        existing.auth = auth
+        existing.employee_id = int(emp_id) if emp_id else None
+        existing.user_agent = ua
+        existing.is_active = True
+        existing.failed_count = 0
+    else:
+        db.add(
+            PushSubscription(
+                employee_id=int(emp_id) if emp_id else None,
+                endpoint=endpoint,
+                p256dh=p256dh,
+                auth=auth,
+                user_agent=ua,
+                is_active=True,
+            )
+        )
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe(payload: dict, db: Session = Depends(get_db)):
+    endpoint = str(payload.get("endpoint", "")).strip()
+    if endpoint:
+        sub = db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint).first()
+        if sub:
+            sub.is_active = False
+            db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/announcements/latest")
+def latest_announcement(db: Session = Depends(get_db)):
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
+    row = (
+        db.query(NotificationLog)
+        .filter(
+            NotificationLog.kind.in_(["snacks_ready", "custom"]),
+            NotificationLog.created_at >= cutoff,
+        )
+        .order_by(NotificationLog.created_at.desc())
+        .first()
+    )
+    if not row:
+        return None
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "title": row.title,
+        "body": row.body,
+        "created_at": row.created_at,
+    }
+
+
+@app.post("/api/admin/notify")
+def admin_send_notify(payload: dict, db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    from datetime import timedelta
+
+    kind = str(payload.get("kind", "snacks_ready"))
+    audience = str(payload.get("audience", "voted"))
+    custom_body = str(payload.get("body", "")).strip()
+    custom_title = str(payload.get("title", "")).strip()
+
+    if kind == "snacks_ready":
+        title = "Snacks are ready"
+        body = "Collect your snacks from the cafeteria."
+        if custom_body:
+            body = f"{body} {custom_body}"
+        tag = "snacks-ready"
+    elif kind == "custom":
+        if not custom_title or not custom_body:
+            raise HTTPException(status_code=400, detail="Title and message are required")
+        if len(custom_body) > 140:
+            raise HTTPException(status_code=400, detail="Message must be 140 characters or less")
+        title = custom_title
+        body = custom_body
+        tag = "custom"
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported notification kind")
+
+    # 60s duplicate broadcast rate limit
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=60)
+    recent = (
+        db.query(NotificationLog)
+        .filter(
+            NotificationLog.kind == kind,
+            NotificationLog.audience == audience,
+            NotificationLog.created_at >= cutoff,
+        )
+        .first()
+    )
+    if recent:
+        raise HTTPException(status_code=429, detail="Already sent in the last 60 seconds. Please wait.")
+
+    log = send_to_audience(
+        db=db,
+        kind=kind,
+        title=title,
+        body=body,
+        url="/",
+        audience=audience,
+        ttl=7200,
+        tag=tag,
+        created_by="admin",
+    )
+    return {
+        "id": log.id,
+        "sent_count": log.sent_count,
+        "failed_count": log.failed_count,
+        "created_at": log.created_at,
+    }
+
+
+@app.post("/api/admin/notify/test")
+def admin_send_test_notify(payload: dict, db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    endpoint = str(payload.get("endpoint", "")).strip()
+    if not endpoint:
+        raise HTTPException(status_code=400, detail="No device endpoint provided")
+    sub = db.query(PushSubscription).filter(PushSubscription.endpoint == endpoint, PushSubscription.is_active == True).first()  # noqa: E712
+    if not sub:
+        raise HTTPException(status_code=404, detail="Device not subscribed")
+    from .push import _send_one
+    import json
+
+    payload_json = json.dumps(
+        {
+            "title": "Fiesta. Test",
+            "body": "Push notifications are working on this device!",
+            "icon": "/icon-192.png",
+            "badge": "/icon-192.png",
+            "tag": "test",
+            "data": {"url": "/"},
+        }
+    )
+    _, ok, _ = _send_one(
+        {"id": sub.id, "endpoint": sub.endpoint, "p256dh": sub.p256dh, "auth": sub.auth},
+        payload_json,
+        300,
+        "normal",
+    )
+    return {"ok": ok}
+
+
+@app.get("/api/admin/notify/history")
+def admin_notify_history(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    rows = db.query(NotificationLog).order_by(NotificationLog.created_at.desc()).limit(30).all()
+    return [
+        {
+            "id": r.id,
+            "kind": r.kind,
+            "title": r.title,
+            "body": r.body,
+            "audience": r.audience,
+            "sent_count": r.sent_count,
+            "failed_count": r.failed_count,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
+
+
+@app.get("/api/admin/notify/stats")
+def admin_notify_stats(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    active_subs = db.query(PushSubscription).filter(PushSubscription.is_active == True).all()  # noqa: E712
+    sub_emp_ids = {s.employee_id for s in active_subs if s.employee_id is not None}
+    emps = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.name.asc()).all()  # noqa: E712
+    unsubscribed = [{"id": e.id, "name": e.name} for e in emps if e.id not in sub_emp_ids]
+    return {
+        "active_phones": len(active_subs),
+        "subscribed_employees": len(sub_emp_ids),
+        "total_employees": len(emps),
+        "unsubscribed_employees": unsubscribed,
+    }
 
 
 # ─── ADMIN AUTH ────────────────────────────────────────────────────────────────
