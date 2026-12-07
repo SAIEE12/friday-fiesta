@@ -27,6 +27,7 @@ class Employee(Base):
     default_diet: Mapped[str | None] = mapped_column(String(20), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    hide_from_leaderboard: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     votes: Mapped[list["Vote"]] = relationship("Vote", back_populates="employee", cascade="all, delete-orphan")
@@ -113,7 +114,28 @@ class GameScore(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     employee_id: Mapped[int] = mapped_column(Integer, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
     score: Mapped[int] = mapped_column(Integer, nullable=False)
+    round_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     played_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     week_start: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+
+    employee: Mapped["Employee"] = relationship("Employee")
+
+
+class GameSetting(Base):
+    __tablename__ = "game_settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class GameChampion(Base):
+    __tablename__ = "game_champions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    week_start: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    employee_id: Mapped[int] = mapped_column(Integer, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     employee: Mapped["Employee"] = relationship("Employee")
