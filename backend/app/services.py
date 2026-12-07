@@ -25,10 +25,82 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "reminder_time": "12:00",
     "no_repeat_events": "3",
     "public_app_url": settings.PUBLIC_APP_URL,
+    "message_link_text": "https://fiesta.yourcompany.com",
     "veg_photo_path": "/img/veg-snack.webp",
     "non_veg_photo_path": "/img/nonveg-snack.webp",
     "enable_snack_catch": "true",
+    "msg_poll_open": "*Friday Fiesta* 🍽️\nSnacks poll is open. Veg or non-veg?\nVote before *{close_time}* {when}.\n\nVote here:\n{link}",
+    "msg_reminder": "*Reminder* ⏰ The snacks poll closes at *{close_time}* {when}.\nStill waiting for: {names}\n\nVote here:\n{link}",
+    "msg_final_count": "*Snacks count for {weekday}, {date}*\nVeg: {veg}\nNon-veg: {non_veg}\nNot coming: {not_coming}\nTotal: {total}",
+    "msg_fun_friday": "*Fun Friday is on {date}!* 🎉\nActivity: {activity}\nStarts {start_time} for 90 minutes\nHosts: {host1} and {host2}",
 }
+
+DEFAULT_GAME_SETTINGS: dict[str, str] = {
+    "enable_snack_catch": "true",
+    "availability": "always",
+    "round_seconds": "30",
+    "difficulty": "normal",
+    "good_points": "1",
+    "golden_points": "5",
+    "bad_points": "-3",
+    "max_plays_per_day": "0",
+    "cooldown_seconds": "25",
+    "reset_schedule": "weekly",
+    "top_n": "10",
+    "hide_leaderboard": "false",
+    "prize_text": "",
+    "sound_default": "off",
+}
+
+
+def get_game_settings_dict(db: Session) -> dict[str, str]:
+    from .models import GameSetting
+
+    rows = db.query(GameSetting).all()
+    res = dict(DEFAULT_GAME_SETTINGS)
+    for r in rows:
+        res[r.key] = r.value
+    return res
+
+
+def format_poll_date_phrase(poll_date: date, today_ist: date | None = None) -> str:
+    ref = today_ist or datetime.now(IST).date()
+    if poll_date == ref:
+        return "today"
+    return f"on *{poll_date.strftime('%a, %d %b').replace(' 0', ' ')}*"
+
+
+def get_message_link(cfg: dict[str, str]) -> str:
+    custom = cfg.get("message_link_text", "").strip()
+    return custom if custom else cfg.get("public_app_url", settings.PUBLIC_APP_URL)
+
+
+def format_names_list(names: list[str], max_names: int = 8) -> str:
+    titled = [n.strip().title() for n in names if n.strip()]
+    if len(titled) <= max_names:
+        return ", ".join(titled)
+    return f"{', '.join(titled[:max_names])} and {len(titled) - max_names} more"
+
+
+def render_whatsapp_template(template: str, context: dict[str, str]) -> str:
+    lines: list[str] = []
+    for line in template.splitlines():
+        if not line.strip():
+            lines.append("")
+            continue
+        # Omit line if any {placeholder} in it is empty
+        skip = False
+        rendered = line
+        for k, v in context.items():
+            token = "{" + k + "}"
+            if token in rendered:
+                if v is None or str(v).strip() == "":
+                    skip = True
+                    break
+                rendered = rendered.replace(token, str(v))
+        if not skip:
+            lines.append(rendered)
+    return "\n".join(lines).strip()
 
 
 def get_week_start_ist(ref_date: date | None = None) -> date:
@@ -156,7 +228,11 @@ def build_caterer_summary(db: Session, poll: Poll) -> str:
 
 def create_weekly_poll_if_needed(db: Session, created_by: str = "auto") -> Poll:
     friday = get_upcoming_friday()
-    existing = db.query(Poll).filter(Poll.poll_date == friday).first()
+    existing = (
+        db.query(Poll)
+        .filter(Poll.poll_date == friday, Poll.status != "archived")
+        .first()
+    )
     if existing:
         return existing
 
