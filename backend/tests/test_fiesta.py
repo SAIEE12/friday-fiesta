@@ -344,3 +344,38 @@ def test_fun_friday_next_vs_past_history():
     assert (today - timedelta(days=7)).isoformat() in dates
     assert (today + timedelta(days=14)).isoformat() not in dates
     assert (today - timedelta(days=14)).isoformat() not in dates
+
+
+def test_push_subscribe_validation_and_latest_announcement():
+    # Reject invalid/untrusted push endpoint
+    res = client.post(
+        "/api/push/subscribe",
+        json={
+            "endpoint": "https://evil.example.com/push",
+            "keys": {"p256dh": "k", "auth": "a"},
+        },
+    )
+    assert res.status_code == 400
+
+    # Accept valid FCM endpoint
+    res = client.post(
+        "/api/push/subscribe",
+        json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/abc123",
+            "keys": {"p256dh": "k", "auth": "a"},
+        },
+    )
+    assert res.status_code == 200
+
+    # Admin send snacks_ready + 60s duplicate rate limit
+    client.post("/api/admin/login", json={"pin": "1234"})
+    res = client.post("/api/admin/notify", json={"kind": "snacks_ready", "audience": "everyone"})
+    assert res.status_code == 200
+
+    res2 = client.post("/api/admin/notify", json={"kind": "snacks_ready", "audience": "everyone"})
+    assert res2.status_code == 429
+
+    # Latest announcement returns it within 2 hours
+    latest = client.get("/api/announcements/latest").json()
+    assert latest is not None
+    assert latest["title"] == "Snacks are ready"
