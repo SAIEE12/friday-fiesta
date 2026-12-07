@@ -15,13 +15,28 @@ services:
 
   frontend:
     build: ./frontend
-    ports:
-      - "80:80"
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
 
+  caddy:
+    build: ./caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file:
+      - .env
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    restart: unless-stopped
+
 volumes:
   fiesta_data:
   fiesta_uploads:
+  caddy_data:
+  caddy_config:
