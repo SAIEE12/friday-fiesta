@@ -8,7 +8,15 @@ from app.auth import _failed_attempts
 from app.database import Base, get_db
 from app.main import app
 from app.models import Employee, FunFriday, FunFridayConductor, GameScore, Poll
-from app.services import get_last_friday_of_month, get_week_start_ist, random_pick_conductors
+from app.services import (
+    format_names_list,
+    format_poll_date_phrase,
+    get_last_friday_of_month,
+    get_message_link,
+    get_week_start_ist,
+    random_pick_conductors,
+    render_whatsapp_template,
+)
 
 SQLALCHEMY_TEST_URL = "sqlite:///./test_fiesta.db"
 test_engine = create_engine(SQLALCHEMY_TEST_URL, connect_args={"check_same_thread": False})
@@ -172,3 +180,115 @@ def test_game_score_validation_and_personal_best():
         json={"employee_id": emp_id, "score": 15, "duration_sec": 30, "catches": 12},
     )
     assert res.status_code == 429
+
+
+def test_new_poll_starts_at_zero_and_conflict_start_fresh():
+    db = TestingSessionLocal()
+    e1 = Employee(name="Eng A", role="engineer", default_diet="veg", is_active=True)
+    e2 = Employee(name="Eng B", role="engineer", default_diet="non_veg", is_active=True)
+    db.add_all([e1, e2])
+    db.commit()
+    e1_id, e2_id = e1.id, e2.id
+    db.close()
+
+    # Default diet must not create votes
+    res = client.post("/api/admin/login", json={"pin": "1234"})
+    assert res.status_code == 200
+
+    res = client.post("/api/admin/poll", json={"poll_date": "2026-12-11"})
+    assert res.status_code == 201
+    poll_a = res.json()
+    assert poll_a["counts"]["veg"] == 0
+
+    # Vote in Poll A
+    client.post("/api/vote", json={"employee_id": e1_id, "choice": "veg"})
+    client.post("/api/vote", json={"employee_id": e2_id, "choice": "non_veg"})
+
+    # Conflict on same date -> 409
+    res = client.post("/api/admin/poll", json={"poll_date": "2026-12-11"})
+    assert res.status_code == 409
+
+    # Start fresh -> archives Poll A, creates Poll B with 0 votes
+    res = client.post(f"/api/admin/poll/{poll_a['id']}/start-fresh", json={"poll_date": "2026-12-11"})
+    assert res.status_code == 201
+    poll_b = res.json()
+    assert poll_b["id"] != poll_a["id"]
+    assert poll_b["counts"]["veg"] == 0
+    assert poll_b["counts"]["non_veg"] == 0
+
+    # My vote in Poll B is None
+    mv = client.get(f"/api/poll/{poll_b['id']}/my-vote?employee_id={e1_id}").json()
+    assert mv["choice"] is None
+
+
+def test_whatsapp_template_rendering():
+    names = format_names_list(["ANIL KUMAR", "sai manish", "a", "b", "c", "d", "e", "f", "g", "h"])
+    assert names.startswith("Anil Kumar, Sai Manish")
+    assert "and 2 more" in names
+
+    tpl = "Fun Friday!\nActivity: {activity}\nHosts: {host1} and {host2}"
+    out = render_whatsapp_template(tpl, {"activity": "Quiz", "host1": "", "host2": ""})
+    assert "Activity: Quiz" in out
+    assert "Hosts:" not in out
+
+    # Today vs weekday wording
+    assert format_poll_date_phrase(date(2026, 12, 11), today_ist=date(2026, 12, 11)) == "today"
+    assert format_poll_date_phrase(date(2026, 12, 11), today_ist=date(2026, 12, 7)) == "on *Fri, 11 Dec*"
+
+    # Link on its own line
+    poll_tpl = "*Friday Fiesta* 🍽️\nVote before *{close_time}* {when}.\n\nVote here:\n{link}"
+    rendered = render_whatsapp_template(poll_tpl, {"close_time": "1:00 PM", "when": "on *Fri, 11 Dec*", "link": "http://fiesta.company.local"})
+    assert "\n\nVote here:\nhttp://fiesta.company.local" in rendered
+
+
+def test_game_settings_validation_and_reset_champion():
+    client.post("/api/admin/login", json={"pin": "1234"})
+    res = client.put("/api/admin/game/settings", json={"round_seconds": 10})
+    assert res.status_code == 400
+
+    res = client.put("/api/admin/game/settings", json={"round_seconds": 45, "enable_snack_catch": "false"})
+    assert res.status_code == 200
+
+    db = TestingSessionLocal()
+    emp = Employee(name="Champ", role="engineer", is_active=True)
+    db.add(emp)
+    db.commit()
+    emp_id = emp.id
+    db.close()
+
+    # Disabled game rejects score
+    res = client.post("/api/game/score", json={"employee_id": emp_id, "score": 10, "duration_sec": 30, "catches": 10})
+    assert res.status_code == 403
+
+    # Re-enable, submit score, then reset -> saves champion
+    client.put("/api/admin/game/settings", json={"enable_snack_catch": "true"})
+    res = client.post("/api/game/score", json={"employee_id": emp_id, "score": 15, "duration_sec": 30, "catches": 15})
+    assert res.status_code == 200
+
+    res = client.post("/api/admin/game/reset")
+    assert res.status_code == 200
+    champs = client.get("/api/admin/game/champions").json()
+    assert len(champs) == 1
+    assert champs[0]["score"] == 15
+
+
+def test_og_tags_and_preview_image():
+    res = client.get("/api/og")
+    assert res.status_code == 200
+    assert 'property="og:title"' in res.text
+    assert 'property="og:image"' in res.text
+    assert 'name="twitter:card"' in res.text
+
+    img_res = client.get("/api/og-image.png")
+    assert img_res.status_code == 200
+    assert img_res.headers["content-type"] == "image/png"
+    assert len(img_res.content) < 300 * 1024
+
+
+def test_message_link_text_placeholder_and_validation():
+    assert get_message_link({"message_link_text": "https://fiesta.yourcompany.com", "public_app_url": "http://192.168.1.5:5173"}) == "https://fiesta.yourcompany.com"
+    assert get_message_link({"message_link_text": "", "public_app_url": "http://192.168.1.5:5173"}) == "http://192.168.1.5:5173"
+
+    client.post("/api/admin/login", json={"pin": "1234"})
+    res = client.put("/api/admin/settings", json={"message_link_text": "bad link with spaces"})
+    assert res.status_code == 400
