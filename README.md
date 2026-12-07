@@ -45,6 +45,36 @@ PYTHONPATH=. .venv/bin/pytest -v
   docker compose cp backend:/app/data/fiesta.db ./fiesta-backup.db
   ```
 
+## HTTPS on the VM (Caddy + DuckDNS)
+1. Create a free subdomain at [duckdns.org](https://www.duckdns.org) pointing to your VM's private IP (e.g. `192.168.x.x`), and copy your DuckDNS token.
+2. Update `.env`:
+   ```env
+   DOMAIN=yourname.duckdns.org
+   DUCKDNS_TOKEN=your-duckdns-token
+   PUBLIC_APP_URL=https://yourname.duckdns.org
+   ```
+3. Open ports 80 and 443 on the VM:
+   ```bash
+   sudo ufw allow 80,443/tcp
+   ```
+4. Start the stack:
+   ```bash
+   docker compose up -d --build
+   ```
+5. Verify the certificate was obtained:
+   ```bash
+   docker compose logs caddy
+   ```
+   Caddy renews certificates automatically. Back up `caddy_data` with:
+   ```bash
+   docker run --rm -v web_poll_caddy_data:/data -v $(pwd):/backup alpine tar czf /backup/caddy_data.tar.gz /data
+   ```
+
+### HTTPS Troubleshooting
+- **Domain not resolving on phones**: Some routers enable **DNS rebinding protection**, which blocks public domains resolving to private `192.168.x.x` / `10.x.x.x` IPs. Whitelist `*.duckdns.org` in your router or internal DNS.
+- **Certificate not issued**: Check `docker compose logs caddy` and verify `DUCKDNS_TOKEN` and `DOMAIN` in `.env`.
+- **Mixed content**: Ensure `PUBLIC_APP_URL` starts with `https://` and has no port number.
+
 ## Check the preview
 Test the Open Graph tags and preview image with:
 ```bash
