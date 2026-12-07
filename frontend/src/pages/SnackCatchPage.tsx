@@ -68,6 +68,13 @@ export default function SnackCatchPage() {
 
   const [changingName, setChangingName] = useState(false);
 
+  const { data: gameConfig } = useQuery<{ enable_snack_catch: boolean }>({
+    queryKey: ["game", "config"],
+    queryFn: () => apiFetch("/api/game/config"),
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
+  });
+
   const { data: employees = [] } = useQuery<EmployeePublic[]>({
     queryKey: ["employees", "public"],
     queryFn: () => apiFetch("/api/employees"),
@@ -267,51 +274,65 @@ export default function SnackCatchPage() {
               {/* Pre-game overlay */}
               {phase === "ready" && (
                 <div className="absolute inset-0 bg-ink/90 flex flex-col items-center justify-center p-6 text-center space-y-4">
-                  <StickerBadge rotate="-rotate-3">30 SEC ROUND</StickerBadge>
-                  <h1 className="font-display-upper font-extrabold text-3xl leading-none">
-                    SNACK <span className="text-lime">CATCH</span>
-                  </h1>
-                  <p className="text-xs text-cream/75">
-                    Catch the food, dodge the burnt stuff
-                  </p>
-
-                  {!selectedEmployee || changingName ? (
-                    <div className="w-full max-w-[280px] space-y-3">
-                      <p className="font-display-upper font-bold text-xs text-lime">
-                        WHO&apos;S PLAYING?
-                      </p>
-                      <NamePicker
-                        employees={employees}
-                        value={selectedEmpId}
-                        onChange={handleSelectEmployee}
-                      />
-                      <PillButton
-                        fullWidth
-                        disabled={!selectedEmpId}
-                        onClick={beginCountdown}
-                        className="h-14"
-                      >
-                        START →
-                      </PillButton>
-                    </div>
+                  {gameConfig && !gameConfig.enable_snack_catch ? (
+                    <>
+                      <StickerBadge rotate="-rotate-3">OFFLINE</StickerBadge>
+                      <h1 className="font-display-upper font-extrabold text-2xl leading-tight text-lime">
+                        THE GAME IS TAKING A BREAK
+                      </h1>
+                      <Link to="/">
+                        <PillButton variant="cream">BACK TO POLL</PillButton>
+                      </Link>
+                    </>
                   ) : (
-                    <div className="w-full max-w-[280px] space-y-3">
-                      <div className="flex items-center justify-center gap-2">
-                        <span className="font-display-upper font-bold text-xs text-cream/90 truncate">
-                          PLAYING AS {formatName(selectedEmployee.name)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setChangingName(true)}
-                          className="text-xs font-bold text-lime underline underline-offset-4 min-h-[44px] px-2"
-                        >
-                          Change
-                        </button>
-                      </div>
-                      <PillButton fullWidth onClick={beginCountdown} className="h-14">
-                        START →
-                      </PillButton>
-                    </div>
+                    <>
+                      <StickerBadge rotate="-rotate-3">30 SEC ROUND</StickerBadge>
+                      <h1 className="font-display-upper font-extrabold text-3xl leading-none">
+                        SNACK <span className="text-lime">CATCH</span>
+                      </h1>
+                      <p className="text-xs text-cream/75">
+                        Catch the food, dodge the burnt stuff
+                      </p>
+
+                      {!selectedEmployee || changingName ? (
+                        <div className="w-full max-w-[280px] space-y-3">
+                          <p className="font-display-upper font-bold text-xs text-lime">
+                            WHO&apos;S PLAYING?
+                          </p>
+                          <NamePicker
+                            employees={employees}
+                            value={selectedEmpId}
+                            onChange={handleSelectEmployee}
+                          />
+                          <PillButton
+                            fullWidth
+                            disabled={!selectedEmpId}
+                            onClick={beginCountdown}
+                            className="h-14"
+                          >
+                            START →
+                          </PillButton>
+                        </div>
+                      ) : (
+                        <div className="w-full max-w-[280px] space-y-3">
+                          <div className="flex items-center justify-center gap-2">
+                            <span className="font-display-upper font-bold text-xs text-cream/90 truncate">
+                              PLAYING AS {formatName(selectedEmployee.name)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setChangingName(true)}
+                              className="text-xs font-bold text-lime underline underline-offset-4 min-h-[44px] px-2"
+                            >
+                              Change
+                            </button>
+                          </div>
+                          <PillButton fullWidth onClick={beginCountdown} className="h-14">
+                            START →
+                          </PillButton>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
