@@ -72,6 +72,8 @@ import { FoodMark } from "../components/ui/FoodMark";
 import { CountUp } from "../components/ui/CountUp";
 import { PillButton } from "../components/ui/PillButton";
 import { NamePicker } from "../components/ui/NamePicker";
+import { FunFridayBoard } from "../components/FunFridayBoard";
+import { formatName } from "../lib/formatName";
 
 const STORAGE_NAME_KEY = "fiesta_selected_employee_id";
 const STORAGE_LOCKED_POLL_KEY = "fiesta_locked_poll_id";
@@ -104,7 +106,6 @@ export function PollPage() {
   const [selectedChoice, setSelectedChoice] = useState<Choice | null>(null);
   const [countdown, setCountdown] = useState({ text: "--:--:--", expired: false });
   const [burstKey, setBurstKey] = useState(0);
-  const [showPastFF, setShowPastFF] = useState(false);
   const [vegImgErr, setVegImgErr] = useState(false);
   const [nonVegImgErr, setNonVegImgErr] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -146,6 +147,8 @@ export function PollPage() {
   const { data: ffHistory = [], isLoading: ffHistoryLoading } = useQuery<FunFriday[]>({
     queryKey: ["funfriday", "history"],
     queryFn: () => apiFetch("/api/funfriday/history"),
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   });
 
   const nextFunFriday = useMemo(() => {
@@ -230,7 +233,6 @@ export function PollPage() {
 
   const isClosed = !poll || poll.status === "closed" || countdown.expired;
   const isLocked = Boolean(poll && lockedPollId === String(poll.id));
-  const isFunFriday = Boolean(funFriday && !funFriday.is_cancelled);
 
   const buttonLabel = useMemo(() => {
     if (isClosed) return "POLL CLOSED";
@@ -255,122 +257,9 @@ export function PollPage() {
   };
 
   return (
-    <div className={`min-h-screen ${isFunFriday ? "bg-blue" : "bg-ink"} text-cream`}>
-      {/* FUN FRIDAY MODE (shown only on a Fun Friday) */}
-      {isFunFriday && funFriday && (
-        <section className="min-h-screen flex flex-col justify-between pb-8">
-          <div>
-            <header className="max-w-[430px] mx-auto px-4 pt-5 pb-3 flex items-center justify-between">
-              <span className="font-display-upper font-extrabold text-xl tracking-tight">
-                FIESTA<span className="text-lime">.</span>
-              </span>
-              <div className="flex items-center gap-3">
-                <StickerBadge rotate="rotate-6">TODAY</StickerBadge>
-                <Link
-                  to="/admin"
-                  className="text-sm font-medium text-cream/85 hover:text-cream underline underline-offset-4 min-h-[44px] inline-flex items-center"
-                >
-                  Admin
-                </Link>
-              </div>
-            </header>
-
-            <Ticker text="FUN FRIDAY · LAST 90 MINUTES ·" />
-
-            <div className="max-w-[430px] mx-auto px-4 pt-5 space-y-3">
-              <h1 className="font-display-upper font-extrabold text-[52px] sm:text-[60px] leading-[0.95] tracking-tight">
-                FUN
-                <br />
-                <span className="text-lime">FRI</span>DAY
-              </h1>
-
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <Tile className="bg-lime text-ink" delay={0.05}>
-                  <p className="text-[11px] font-bold uppercase tracking-wider opacity-80">
-                    STARTS
-                  </p>
-                  <p className="font-display-upper font-extrabold text-2xl mt-1 leading-tight">
-                    {formatTime12(funFriday.start_time)}
-                  </p>
-                </Tile>
-                <Tile className="bg-ink text-cream" delay={0.1}>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-cream/70">
-                    RUNS FOR
-                  </p>
-                  <p className="font-display-upper font-extrabold text-2xl mt-1 leading-tight">
-                    90 MIN
-                  </p>
-                </Tile>
-              </div>
-
-              <Tile className="bg-cream text-ink" delay={0.15}>
-                <p className="text-[11px] font-bold uppercase tracking-wider opacity-70">
-                  ACTIVITY
-                </p>
-                <p className="font-display-upper font-extrabold text-xl mt-1">
-                  {funFriday.activity_name || "SURPRISE SESSION"}
-                </p>
-                <p className="text-sm mt-1 text-ink/80">
-                  {funFriday.activity_description || "90 minutes of games, laughs & team fun."}
-                </p>
-              </Tile>
-
-              {funFriday.announced && funFriday.conductors.length === 2 ? (
-                <div className="grid grid-cols-2 gap-3">
-                  {funFriday.conductors.map((c, idx) => (
-                    <Tile
-                      key={c.id}
-                      className={idx === 0 ? "bg-coral text-ink" : "bg-cream text-ink"}
-                      delay={0.2 + idx * 0.05}
-                    >
-                      <div className="w-10 h-10 rounded-full bg-ink text-lime font-display-upper font-extrabold flex items-center justify-center text-base mb-4">
-                        {c.name.charAt(0)}
-                      </div>
-                      <p className="font-display-upper font-extrabold text-base leading-tight">
-                        {c.name}
-                      </p>
-                      <p className="text-xs font-medium mt-1 opacity-75">Conductor</p>
-                    </Tile>
-                  ))}
-                </div>
-              ) : (
-                <Tile className="bg-card text-cream animate-pulse" delay={0.2}>
-                  <p className="font-display-upper font-extrabold text-base text-lime">
-                    HOSTS DROPPING SOON
-                  </p>
-                  <p className="text-xs text-cream/70 mt-1">
-                    Management is locking in today&apos;s 2 conductors.
-                  </p>
-                </Tile>
-              )}
-
-              <div className="pt-2 space-y-2">
-                <PillButton
-                  fullWidth
-                  onClick={() =>
-                    pollSectionRef.current?.scrollIntoView({ behavior: "smooth" })
-                  }
-                >
-                  SNACKS POLL →
-                </PillButton>
-                <button
-                  type="button"
-                  onClick={() => setShowPastFF(true)}
-                  className="w-full text-center text-xs text-cream/80 hover:text-cream underline underline-offset-4 py-2 min-h-[44px]"
-                >
-                  Past Fun Fridays
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
+    <div className="min-h-[100dvh] bg-ink text-cream">
       {/* SNACKS POLL SECTION */}
-      <div
-        ref={pollSectionRef}
-        className={`min-h-[100dvh] bg-ink text-cream pb-8 ${isFunFriday ? "pt-4" : ""}`}
-      >
+      <div ref={pollSectionRef} className="min-h-[100dvh] bg-ink text-cream pb-8">
         <header className="max-w-[1100px] mx-auto px-4 pt-5 pb-3 flex items-center justify-between">
           <span className="font-display-upper font-extrabold text-xl tracking-tight">
             FIESTA<span className="text-lime">.</span>
@@ -393,6 +282,13 @@ export function PollPage() {
                   )} ·`
               : "FRIDAY SNACKS · VOTE BEFORE 1 PM ·"
           }
+        />
+
+        <FunFridayBoard
+          funFriday={nextFunFriday}
+          allEmployees={employees}
+          isLoading={ffHistoryLoading}
+          onOpenDetails={() => {}}
         />
 
         {!pollLoading && (!poll || isClosed) ? (
@@ -446,8 +342,8 @@ export function PollPage() {
                 </div>
               )}
 
-              {/* Row 2 Left (5 cols): Champion Tile (directly below game on mobile) */}
-              <div className="lg:col-span-5">
+              {/* Row 2 (12 cols): Champion Tile */}
+              <div className="lg:col-span-12">
                 <Tile className="bg-blue text-cream h-full flex flex-col justify-between" delay={0.16}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase text-cream/80">
@@ -458,7 +354,7 @@ export function PollPage() {
                   {weeklyLeaders[0] ? (
                     <div className="pt-3">
                       <p className="font-display-upper font-extrabold text-xl lg:text-2xl truncate">
-                        {weeklyLeaders[0].employee_name}
+                        {formatName(weeklyLeaders[0].employee_name)}
                       </p>
                       <p className="font-display-upper font-extrabold text-[clamp(26px,7vw,32px)] text-lime inline-flex items-center gap-2 mt-1">
                         <Crown className="w-5 h-5" />
@@ -477,76 +373,6 @@ export function PollPage() {
                     SEE LEADERBOARD →
                   </Link>
                 </Tile>
-              </div>
-
-              {/* Row 2 Right (7 cols): Next Fun Friday Tile */}
-              <div className="lg:col-span-7">
-                {ffHistoryLoading ? (
-                  <div className="h-[156px] rounded-tile bg-card animate-pulse" />
-                ) : (
-                  <a
-                    href="#fun-friday-details"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setShowPastFF(true);
-                    }}
-                    className="block rounded-tile bg-cream text-ink p-5 h-full flex flex-col justify-between transition-transform active:scale-[0.99]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase opacity-75">
-                        NEXT FUN FRIDAY
-                      </span>
-                      {nextFunFriday && (
-                        <span className="text-xs font-display-upper font-extrabold text-blue">
-                          {formatFunFridayCountdown(nextFunFriday.event_date)}
-                        </span>
-                      )}
-                    </div>
-
-                    {nextFunFriday ? (
-                      <div className="pt-2 space-y-2">
-                        <p className="font-display-upper font-extrabold text-[clamp(26px,7vw,36px)] leading-none">
-                          {new Date(`${nextFunFriday.event_date}T00:00:00`)
-                            .toLocaleDateString("en-IN", {
-                              weekday: "short",
-                              day: "numeric",
-                              month: "short",
-                            })
-                            .toUpperCase()}
-                        </p>
-                        {nextFunFriday.activity_name && (
-                          <p className="text-sm font-medium opacity-80">
-                            {nextFunFriday.activity_name}
-                          </p>
-                        )}
-                        <div className="pt-1 flex flex-wrap items-center gap-2">
-                          {nextFunFriday.announced && nextFunFriday.conductors.length === 2 ? (
-                            nextFunFriday.conductors.map((c) => (
-                              <span
-                                key={c.id}
-                                className="inline-flex items-center gap-1.5 bg-ink text-cream text-xs font-bold px-3 py-1.5 rounded-full"
-                              >
-                                <span className="text-lime">{c.name.charAt(0)}</span>
-                                <span>{c.name}</span>
-                              </span>
-                            ))
-                          ) : (
-                            <StickerBadge rotate="-rotate-2">HOSTS DROPPING SOON</StickerBadge>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="pt-3">
-                        <p className="font-display-upper font-extrabold text-lg">
-                          NO FUN FRIDAY SCHEDULED YET
-                        </p>
-                        <p className="text-xs opacity-75 mt-1">
-                          Admin will announce it here.
-                        </p>
-                      </div>
-                    )}
-                  </a>
-                )}
               </div>
             </div>
           </main>
@@ -690,8 +516,8 @@ export function PollPage() {
                 />
               </div>
 
-              {/* Submit button + micro confetti burst */}
-              <div className="relative pt-2">
+              {/* Submit button + micro confetti burst (sticky on mobile) */}
+              <div className="sticky bottom-0 bg-ink/95 pt-2 pb-[calc(env(safe-area-inset-bottom)+12px)] lg:static lg:bg-transparent lg:pb-0 z-20">
                 <AnimatePresence>
                   {burstKey > 0 && (
                     <motion.div
@@ -730,40 +556,6 @@ export function PollPage() {
         </main>
         )}
       </div>
-
-      {/* Past Fun Fridays Modal */}
-      {showPastFF && (
-        <div className="fixed inset-0 bg-ink/90 z-50 flex items-end sm:items-center justify-center p-4">
-          <div className="bg-card text-cream rounded-tile w-full max-w-[430px] p-5 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display-upper font-extrabold text-lg">PAST FUN FRIDAYS</h2>
-              <button
-                type="button"
-                onClick={() => setShowPastFF(false)}
-                className="text-sm font-bold text-lime min-h-[44px] px-2"
-              >
-                Close
-              </button>
-            </div>
-            <div className="space-y-2.5">
-              {ffHistory.map((ff) => (
-                <div key={ff.id} className="bg-ink rounded-2xl p-3.5">
-                  <p className="text-xs text-lime font-bold">{ff.event_date}</p>
-                  <p className="font-display-upper font-bold text-sm mt-0.5">
-                    {ff.activity_name || "Fun Friday"}
-                  </p>
-                  <p className="text-xs text-cream/75 mt-1">
-                    Conductors:{" "}
-                    {ff.conductors.length > 0
-                      ? ff.conductors.map((c) => c.name).join(" & ")
-                      : "TBD"}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
