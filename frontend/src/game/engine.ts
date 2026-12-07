@@ -55,8 +55,11 @@ export class SnackCatchEngine {
   private dpr = 1;
 
   private basketX = 180;
+  private prevBasketX = 180;
   private targetBasketX = 180;
   private basketW = 84;
+  private basketTilt = 0;
+  private cachedRect: DOMRect | null = null;
   private squashTimer = 0;
   private basketBadFlash = 0;
   private goldenScreenFlash = 0;
@@ -121,6 +124,7 @@ export class SnackCatchEngine {
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
+    this.cachedRect = rect;
     this.W = rect.width;
     this.H = rect.height;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -128,13 +132,26 @@ export class SnackCatchEngine {
     this.canvas.height = Math.round(this.H * this.dpr);
     this.sprites = createSpriteCache(this.dpr);
     this.basketX = Math.max(this.basketW / 2, Math.min(this.W - this.basketW / 2, this.basketX));
+    this.prevBasketX = this.basketX;
     this.targetBasketX = this.basketX;
   }
 
+  private clientToGameX(clientX: number): number {
+    const rect = this.cachedRect || this.canvas.getBoundingClientRect();
+    const scaleX = this.canvas.width / rect.width / this.dpr;
+    const rawX = (clientX - rect.left) * scaleX;
+    return Math.max(this.basketW / 2, Math.min(this.W - this.basketW / 2, rawX));
+  }
+
+  snapToPointerX(clientX: number) {
+    const x = this.clientToGameX(clientX);
+    this.targetBasketX = x;
+    this.basketX = x;
+    this.prevBasketX = x;
+  }
+
   setPointerX(clientX: number) {
-    const rect = this.canvas.getBoundingClientRect();
-    const relX = clientX - rect.left;
-    this.targetBasketX = Math.max(this.basketW / 2, Math.min(this.W - this.basketW / 2, relX));
+    this.targetBasketX = this.clientToGameX(clientX);
   }
 
   setKey(dir: "left" | "right", down: boolean) {
@@ -150,7 +167,9 @@ export class SnackCatchEngine {
     this.catches = 0;
     this.misses = 0;
     this.basketX = this.W / 2;
+    this.prevBasketX = this.W / 2;
     this.targetBasketX = this.W / 2;
+    this.basketTilt = 0;
     for (const it of this.pool) it.active = false;
     this.running = true;
     this.paused = false;
@@ -222,7 +241,13 @@ export class SnackCatchEngine {
       Math.min(this.W - this.basketW / 2, this.targetBasketX)
     );
 
-    this.basketX += (this.targetBasketX - this.basketX) * 0.35;
+    this.prevBasketX = this.basketX;
+    const smoothFactor = 1 - Math.exp(-32 * dt);
+    this.basketX += (this.targetBasketX - this.basketX) * smoothFactor;
+    this.basketX = Math.max(this.basketW / 2, Math.min(this.W - this.basketW / 2, this.basketX));
+
+    const targetTilt = Math.max(-0.14, Math.min(0.14, (this.basketX - this.prevBasketX) * 0.035));
+    this.basketTilt += (targetTilt - this.basketTilt) * (1 - Math.exp(-18 * dt));
 
     if (this.squashTimer > 0) this.squashTimer = Math.max(0, this.squashTimer - dt);
     if (this.basketBadFlash > 0) this.basketBadFlash = Math.max(0, this.basketBadFlash - dt);
@@ -323,8 +348,9 @@ export class SnackCatchEngine {
     this.effects.update(dt);
   }
 
-  private draw() {
+  private draw(alpha: number) {
     const ctx = this.ctx;
+    const drawBasketX = this.prevBasketX + (this.basketX - this.prevBasketX) * alpha;
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
 
@@ -375,18 +401,17 @@ export class SnackCatchEngine {
     // Basket shadow ellipse
     ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
     ctx.beginPath();
-    ctx.ellipse(this.basketX, this.H - 16, this.basketW * 0.46, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(drawBasketX, this.H - 16, this.basketW * 0.46, 5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Cream bowl catcher with lime band + squash & tilt
-    const velTilt = Math.max(-0.14, Math.min(0.14, (this.targetBasketX - this.basketX) * 0.004));
     const squashProgress = this.squashTimer / 0.12;
     const scaleY = this.squashTimer > 0 ? 1 - 0.15 * Math.sin(squashProgress * Math.PI) : 1;
     const scaleX = 1 / scaleY;
 
     ctx.save();
-    ctx.translate(this.basketX, this.H - 32);
-    ctx.rotate(velTilt);
+    ctx.translate(drawBasketX, this.H - 32);
+    ctx.rotate(this.basketTilt);
     ctx.scale(scaleX, scaleY);
 
     // Bowl body
@@ -438,7 +463,7 @@ export class SnackCatchEngine {
         this.step(FIXED_DT);
         this.accumulator -= FIXED_DT;
       }
-      this.draw();
+      this.draw(this.accumulator / FIXED_DT);
     }
 
     if (this.running) {
