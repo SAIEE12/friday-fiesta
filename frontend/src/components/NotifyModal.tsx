@@ -223,6 +223,16 @@ export function NotifyBell({ employees, selectedEmpId, onSelectEmpId }: NotifyMo
               ) : subscribed ? (
                 <div className="space-y-2.5">
                   <p className="text-xs font-bold text-lime">Notifications are ON for this device.</p>
+                  <details className="bg-ink rounded-2xl p-3 text-xs text-cream/80">
+                    <summary className="font-bold cursor-pointer text-cream">
+                      Not popping up on your screen?
+                    </summary>
+                    <p className="mt-2 leading-relaxed">
+                      Open your phone&apos;s notification settings for this app or Chrome, set it to
+                      Alerting or Pop on screen, and turn off battery saver for it. On iPhone, add
+                      the page to the Home Screen and allow banners.
+                    </p>
+                  </details>
                   <PillButton fullWidth variant="dark" disabled={loading} onClick={handleUnsubscribe}>
                     TURN OFF
                   </PillButton>
