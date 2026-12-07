@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "./lib/api";
+import { NotificationOverlay } from "./components/NotificationOverlay";
 import { PollPage } from "./pages/PollPage";
 import { AdminPinPage } from "./pages/AdminPinPage";
 import { AdminDashboard } from "./pages/AdminDashboard";
@@ -73,6 +74,7 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <TitleSync />
+        <NotificationOverlay />
         <Routes>
           <Route path="/" element={<PollPage />} />
           <Route
