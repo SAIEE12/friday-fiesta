@@ -45,7 +45,12 @@ PYTHONPATH=. .venv/bin/pytest -v
   docker compose cp backend:/app/data/fiesta.db ./fiesta-backup.db
   ```
 
-## Photo Credits
+## Check the preview
+Test the Open Graph tags and preview image with:
+```bash
+curl -A "WhatsApp/2.23.20" https://fiesta.company.local/
+```
+> Note: WhatsApp builds the link preview on the sender's phone, so the phone must be able to reach `PUBLIC_APP_URL`. Previews for plain `http://` or raw-IP links are not guaranteed.
 - Veg snack photo: Unsplash (free license, optimized to WebP).
 - Non-veg snack photo: Unsplash (free license, optimized to WebP).
 
