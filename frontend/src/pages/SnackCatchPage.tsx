@@ -12,9 +12,11 @@ import {
 import { Tile } from "../components/ui/Tile";
 import { StickerBadge } from "../components/ui/StickerBadge";
 import { PillButton } from "../components/ui/PillButton";
+import { NamePicker } from "../components/ui/NamePicker";
 import { GameStats, ROUND_SECONDS, SnackCatchEngine } from "../game/engine";
 import { GameHud } from "../game/GameHud";
 import { createSpriteCache, ITEM_META, ItemKind } from "../game/sprites";
+import { formatName } from "../lib/formatName";
 
 const STORAGE_NAME_KEY = "fiesta_selected_employee_id";
 const STORAGE_MUTE_KEY = "fiesta_game_muted";
@@ -64,22 +66,33 @@ export default function SnackCatchPage() {
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [scope, setScope] = useState<"week" | "all">("week");
 
+  const [changingName, setChangingName] = useState(false);
+
   const { data: employees = [] } = useQuery<EmployeePublic[]>({
     queryKey: ["employees", "public"],
     queryFn: () => apiFetch("/api/employees"),
   });
 
-  const { data: leaderboard = [] } = useQuery<LeaderboardEntry[]>({
-    queryKey: ["game", "leaderboard", scope],
-    queryFn: () => apiFetch(`/api/game/leaderboard?scope=${scope}`),
+  const { data: weeklyBoard = [] } = useQuery<LeaderboardEntry[]>({
+    queryKey: ["game", "leaderboard", "week"],
+    queryFn: () => apiFetch("/api/game/leaderboard?scope=week"),
   });
 
-  const personalBest =
-    leaderboard.find((e) => String(e.employee_id) === selectedEmpId)?.best_score ?? 0;
+  const { data: allTimeBoard = [] } = useQuery<LeaderboardEntry[]>({
+    queryKey: ["game", "leaderboard", "all"],
+    queryFn: () => apiFetch("/api/game/leaderboard?scope=all"),
+  });
+
+  const leaderboard = scope === "week" ? weeklyBoard : allTimeBoard;
+  const selectedEmployee = employees.find((e) => String(e.id) === selectedEmpId);
+  const myWeekEntry = weeklyBoard.find((e) => String(e.employee_id) === selectedEmpId);
+  const myAllEntry = allTimeBoard.find((e) => String(e.employee_id) === selectedEmpId);
+  const personalBest = myWeekEntry?.best_score ?? 0;
 
   const handleSelectEmployee = (id: string) => {
     setSelectedEmpId(id);
     localStorage.setItem(STORAGE_NAME_KEY, id);
+    setChangingName(false);
   };
 
   const toggleMute = () => {
@@ -135,6 +148,8 @@ export default function SnackCatchPage() {
     );
     engineRef.current = engine;
 
+    const ro = new ResizeObserver(() => engine.resize());
+    ro.observe(canvas);
     const onResize = () => engine.resize();
     window.addEventListener("resize", onResize);
 
@@ -151,6 +166,7 @@ export default function SnackCatchPage() {
 
     return () => {
       engine.stop();
+      ro.disconnect();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
@@ -220,17 +236,32 @@ export default function SnackCatchPage() {
             />
 
             <div
-              className={`relative w-full h-[64dvh] lg:h-[520px] rounded-tile border-2 border-cream/15 overflow-hidden bg-ink ${
+              className={`relative w-full h-[68dvh] lg:h-[520px] rounded-tile border-2 border-cream/12 ring-1 ring-inset ring-ink overflow-hidden bg-ink ${
                 shake ? "animate-shake" : ""
               }`}
             >
               <canvas
                 ref={canvasRef}
-                onPointerMove={(e) => engineRef.current?.setPointerX(e.clientX)}
-                onTouchMove={(e) => {
-                  if (e.touches[0]) engineRef.current?.setPointerX(e.touches[0].clientX);
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  engineRef.current?.snapToPointerX(e.clientX);
                 }}
-                className="w-full h-full block touch-none cursor-crosshair"
+                onPointerMove={(e) => {
+                  if (e.buttons > 0 || e.pointerType === "mouse") {
+                    engineRef.current?.setPointerX(e.clientX);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+                className="w-full h-full block touch-none select-none cursor-crosshair"
               />
 
               {/* Pre-game overlay */}
@@ -243,24 +274,45 @@ export default function SnackCatchPage() {
                   <p className="text-xs text-cream/75">
                     Catch the food, dodge the burnt stuff
                   </p>
-                  <div className="w-full max-w-[280px]">
-                    <select
-                      aria-label="Your name"
-                      value={selectedEmpId}
-                      onChange={(e) => handleSelectEmployee(e.target.value)}
-                      className="w-full bg-ink text-cream border-2 border-cream rounded-full px-4 py-2.5 text-sm"
-                    >
-                      <option value="">Select your name...</option>
-                      {employees.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <PillButton disabled={!selectedEmpId} onClick={beginCountdown}>
-                    TAP TO START →
-                  </PillButton>
+
+                  {!selectedEmployee || changingName ? (
+                    <div className="w-full max-w-[280px] space-y-3">
+                      <p className="font-display-upper font-bold text-xs text-lime">
+                        WHO&apos;S PLAYING?
+                      </p>
+                      <NamePicker
+                        employees={employees}
+                        value={selectedEmpId}
+                        onChange={handleSelectEmployee}
+                      />
+                      <PillButton
+                        fullWidth
+                        disabled={!selectedEmpId}
+                        onClick={beginCountdown}
+                        className="h-14"
+                      >
+                        START →
+                      </PillButton>
+                    </div>
+                  ) : (
+                    <div className="w-full max-w-[280px] space-y-3">
+                      <div className="flex items-center justify-center gap-2">
+                        <span className="font-display-upper font-bold text-xs text-cream/90 truncate">
+                          PLAYING AS {formatName(selectedEmployee.name)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setChangingName(true)}
+                          className="text-xs font-bold text-lime underline underline-offset-4 min-h-[44px] px-2"
+                        >
+                          Change
+                        </button>
+                      </div>
+                      <PillButton fullWidth onClick={beginCountdown} className="h-14">
+                        START →
+                      </PillButton>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -345,21 +397,32 @@ export default function SnackCatchPage() {
           </div>
         </div>
 
-        {/* Right Column: Leaderboard + Champion + How to Play */}
+        {/* Right Column: Your Stats + Merged Leaderboard + How to Play */}
         <div className="lg:col-span-7 space-y-4">
-          <Tile className="bg-blue text-cream flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-bold uppercase text-cream/75">
-                THIS WEEK&apos;S CHAMPION
-              </p>
-              <p className="font-display-upper font-extrabold text-xl mt-0.5">
-                {leaderboard[0]
-                  ? `${leaderboard[0].employee_name} · ${leaderboard[0].best_score}`
-                  : "No scores yet"}
-              </p>
-            </div>
-            <Crown className="w-8 h-8 text-lime" />
-          </Tile>
+          {selectedEmployee && (
+            <Tile className="bg-cream text-ink">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold uppercase opacity-75">YOUR STATS</span>
+                <span className="font-display-upper font-extrabold text-xs text-blue">
+                  {myWeekEntry ? `#${myWeekEntry.rank} THIS WEEK` : "UNRANKED"}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <p className="text-[11px] font-bold uppercase opacity-70">THIS WEEK BEST</p>
+                  <p className="font-display-upper font-extrabold text-3xl leading-none mt-1">
+                    {myWeekEntry?.best_score ?? 0}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold uppercase opacity-70">ALL-TIME BEST</p>
+                  <p className="font-display-upper font-extrabold text-3xl leading-none mt-1">
+                    {myAllEntry?.best_score ?? 0}
+                  </p>
+                </div>
+              </div>
+            </Tile>
+          )}
 
           <Tile className="bg-card text-cream space-y-3">
             <div className="flex items-center justify-between">
@@ -370,36 +433,48 @@ export default function SnackCatchPage() {
                     key={s}
                     type="button"
                     onClick={() => setScope(s)}
-                    className={`px-3 py-1 rounded-full text-xs font-bold ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold min-h-[36px] ${
                       scope === s ? "bg-lime text-ink" : "bg-ink text-cream/75"
                     }`}
                   >
-                    {s === "week" ? "This Week" : "All-time"}
+                    {s === "week" ? "This week" : "All-time"}
                   </button>
                 ))}
               </div>
             </div>
             {leaderboard.length === 0 ? (
-              <p className="text-xs text-cream/60">No scores yet. Be the first!</p>
+              <p className="text-xs font-bold text-cream/70 py-4 text-center">
+                NO SCORES YET. BE THE FIRST.
+              </p>
             ) : (
-              <div className="space-y-1.5 text-sm max-h-[240px] overflow-y-auto pr-1">
-                {leaderboard.map((entry) => (
-                  <div
-                    key={entry.employee_id}
-                    className="bg-ink rounded-2xl px-3.5 py-2 flex items-center justify-between"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="font-display-upper font-bold text-xs text-lime w-5">
-                        #{entry.rank}
+              <div className="space-y-1.5 text-sm max-h-[260px] overflow-y-auto pr-1">
+                {leaderboard.map((entry) => {
+                  const isChamp = entry.rank === 1;
+                  return (
+                    <div
+                      key={entry.employee_id}
+                      className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between ${
+                        isChamp ? "bg-blue text-cream" : "bg-ink text-cream"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-display-upper font-bold text-xs text-lime w-5 shrink-0">
+                          #{entry.rank}
+                        </span>
+                        {isChamp && <Crown className="w-4 h-4 text-lime shrink-0" />}
+                        <span className="font-bold truncate">{formatName(entry.employee_name)}</span>
+                        {isChamp && (
+                          <StickerBadge rotate="-rotate-2" className="ml-1">
+                            CHAMPION
+                          </StickerBadge>
+                        )}
+                      </div>
+                      <span className="font-display-upper font-extrabold text-sm shrink-0">
+                        {entry.best_score}
                       </span>
-                      {entry.rank === 1 && <Crown className="w-4 h-4 text-lime" />}
-                      <span className="font-medium">{entry.employee_name}</span>
                     </div>
-                    <span className="font-display-upper font-extrabold text-sm">
-                      {entry.best_score}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Tile>
