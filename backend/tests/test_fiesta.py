@@ -286,9 +286,61 @@ def test_og_tags_and_preview_image():
 
 
 def test_message_link_text_placeholder_and_validation():
-    assert get_message_link({"message_link_text": "https://fiesta.yourcompany.com", "public_app_url": "http://192.168.1.5:5173"}) == "https://fiesta.yourcompany.com"
+    link = get_message_link({"message_link_text": "https://fiesta.yourcompany.com", "public_app_url": "http://192.168.1.5:5173"})
+    assert link == "https://fiesta.yourcompany.com"
+    assert "192.168.1.5" not in link
+    assert ":5173" not in link
     assert get_message_link({"message_link_text": "", "public_app_url": "http://192.168.1.5:5173"}) == "http://192.168.1.5:5173"
 
     client.post("/api/admin/login", json={"pin": "1234"})
     res = client.put("/api/admin/settings", json={"message_link_text": "bad link with spaces"})
     assert res.status_code == 400
+
+    qr_res = client.get("/api/admin/qr")
+    assert qr_res.status_code == 200
+    assert qr_res.headers["content-type"] == "image/png"
+
+
+def test_fun_friday_next_vs_past_history():
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    db = TestingSessionLocal()
+    past_ff = FunFriday(
+        event_date=today - timedelta(days=7),
+        is_auto=False,
+        is_cancelled=False,
+        announced=True,
+        activity_name="Past Quiz",
+        start_time="16:00",
+    )
+    future_ff = FunFriday(
+        event_date=today + timedelta(days=14),
+        is_auto=False,
+        is_cancelled=False,
+        announced=True,
+        activity_name="Future Games",
+        start_time="16:00",
+    )
+    cancelled_ff = FunFriday(
+        event_date=today - timedelta(days=14),
+        is_auto=False,
+        is_cancelled=True,
+        announced=True,
+        activity_name="Cancelled",
+        start_time="16:00",
+    )
+    db.add_all([past_ff, future_ff, cancelled_ff])
+    db.commit()
+    db.close()
+
+    nxt = client.get("/api/funfriday/current").json()
+    assert nxt is not None
+    assert nxt["event_date"] >= today.isoformat()
+
+    hist = client.get("/api/funfriday/history").json()
+    dates = [h["event_date"] for h in hist]
+    assert (today - timedelta(days=7)).isoformat() in dates
+    assert (today + timedelta(days=14)).isoformat() not in dates
+    assert (today - timedelta(days=14)).isoformat() not in dates
