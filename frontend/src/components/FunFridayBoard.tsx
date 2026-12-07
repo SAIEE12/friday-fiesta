@@ -52,15 +52,7 @@ export function FunFridayBoard({
     return false;
   });
 
-  if (isLoading) {
-    return (
-      <div className="max-w-[430px] mx-auto px-4 pt-2">
-        <div className="h-[140px] rounded-[28px] bg-card animate-pulse" />
-      </div>
-    );
-  }
-
-  if (!funFriday || funFriday.is_cancelled) {
+  if (isLoading || !funFriday || funFriday.is_cancelled || !funFriday.announced) {
     return null;
   }
 
@@ -167,7 +159,7 @@ export function FunFridayBoard({
           )}
         </div>
 
-        {/* Hanging Name Plates (exact board width, proportional flex) */}
+        {/* Hanging Name Plates (equal flex: 1 1 0, min-width: 0) */}
         <div className="flex items-start gap-2.5">
           {[0, 1].map((idx) => {
             const conductor = announced ? funFriday.conductors[idx] : null;
@@ -180,8 +172,7 @@ export function FunFridayBoard({
             return (
               <div
                 key={idx}
-                style={{ flex: `1 1 ${Math.max(40, display.length * 6)}%` }}
-                className="flex flex-col items-center min-w-0"
+                className="flex-1 min-w-0 flex flex-col items-center"
               >
                 {/* Two 12px dashed chains with end rings */}
                 <div className="flex justify-between w-14 h-3 px-1">
@@ -219,7 +210,7 @@ export function FunFridayBoard({
                     >
                       {display}
                     </p>
-                    <p className="text-[12px] font-bold tracking-[0.08em] leading-none mt-0.5">
+                    <p className="text-[clamp(9px,2.6vw,11px)] font-bold tracking-[0.08em] leading-none mt-0.5 whitespace-nowrap">
                       CONDUCTOR
                     </p>
                   </div>
