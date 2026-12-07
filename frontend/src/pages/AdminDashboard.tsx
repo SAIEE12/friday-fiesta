@@ -393,6 +393,7 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
       apiFetch(`/api/admin/funfriday/${id}/announce`, { method: "POST" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "funfriday"] });
+      queryClient.invalidateQueries({ queryKey: ["funfriday"] });
       notify("Fun Friday announced to users!");
     },
     onError: (e: Error) => notify(e.message),
@@ -566,6 +567,83 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                   ? `${weeklyLeaders[0].employee_name} (${weeklyLeaders[0].best_score} pts)`
                   : "No scores this week"}
               </span>
+            </Tile>
+
+            {/* Who Voted What (Admin Override) */}
+            <Tile className="bg-card text-cream">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2 className="font-display-upper font-extrabold text-lg">WHO VOTED WHAT</h2>
+                <div className="flex items-center gap-2">
+                  <PillButton onClick={handleCopyCaterer} className="text-xs px-4 py-2 min-h-[40px]">
+                    COPY FOR CATERER
+                  </PillButton>
+                  {currentPoll && (
+                    <a
+                      href={`/api/admin/poll/${currentPoll.id}/export`}
+                      className="text-xs font-bold text-lime underline underline-offset-4 px-2 py-2"
+                    >
+                      CSV
+                    </a>
+                  )}
+                </div>
+              </div>
+              <div className="max-h-[320px] overflow-y-auto overflow-x-auto pr-1">
+                <table className="w-full text-left text-sm">
+                  <thead className="sticky top-0 bg-card z-10">
+                    <tr className="text-xs uppercase text-cream/60 border-b border-cream/10">
+                      <th className="py-2 pr-4">Name</th>
+                      <th className="py-2 pr-4">Choice</th>
+                      <th className="py-2 pr-4">Time</th>
+                      <th className="py-2 text-right">Edit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pollDetails?.votes.map((v) => (
+                      <tr key={v.employee_id} className="border-b border-cream/5">
+                        <td className="py-2.5 pr-4 font-medium">{v.employee_name}</td>
+                        <td className="py-2.5 pr-4">
+                          <span className="inline-flex items-center gap-2">
+                            {v.choice !== "not_coming" && (
+                              <FoodMark type={v.choice as "veg" | "non_veg"} size={16} />
+                            )}
+                            <span>
+                              {v.choice === "veg"
+                                ? "Veg"
+                                : v.choice === "non_veg"
+                                ? "Non-veg"
+                                : "Not coming"}
+                            </span>
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-4 text-cream/70">
+                          {new Date(v.updated_at).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <select
+                            aria-label={`Change vote for ${v.employee_name}`}
+                            value={v.choice}
+                            onChange={(e) =>
+                              overrideVote.mutate({
+                                poll_id: currentPoll!.id,
+                                employee_id: v.employee_id,
+                                choice: e.target.value as Choice,
+                              })
+                            }
+                            className="bg-ink text-lime text-xs font-bold rounded-full px-3 py-1.5 border border-lime/40 cursor-pointer"
+                          >
+                            <option value="veg">Veg</option>
+                            <option value="non_veg">Non-veg</option>
+                            <option value="not_coming">Not coming</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </Tile>
 
             {notifications.length > 0 && (
