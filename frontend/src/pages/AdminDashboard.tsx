@@ -25,6 +25,7 @@ const TAB_TITLES: Record<AdminTabId, string> = {
   employees: "EMPLOYEES",
   funfriday: "FUN FRIDAY",
   share: "SHARE & QR",
+  notifications: "NOTIFICATIONS",
   game: "GAME",
   settings: "SETTINGS",
 };
@@ -95,6 +96,42 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
     queryKey: ["admin", "game", "scores"],
     queryFn: () => apiFetch("/api/admin/game/scores"),
     enabled: tab === "game",
+  });
+
+  const [snacksAudience, setSnacksAudience] = useState("voted");
+  const [customNotifTitle, setCustomNotifTitle] = useState("");
+  const [customNotifBody, setCustomNotifBody] = useState("");
+
+  const { data: notifyStats } = useQuery<{
+    active_phones: number;
+    subscribed_employees: number;
+    total_employees: number;
+    unsubscribed_employees: { id: number; name: string }[];
+  }>({
+    queryKey: ["admin", "notify", "stats"],
+    queryFn: () => apiFetch("/api/admin/notify/stats"),
+    enabled: tab === "notifications" || tab === "dashboard",
+  });
+
+  const { data: notifyHistory = [] } = useQuery<
+    { id: number; kind: string; title: string; body: string; audience: string; sent_count: number; failed_count: number; created_at: string }[]
+  >({
+    queryKey: ["admin", "notify", "history"],
+    queryFn: () => apiFetch("/api/admin/notify/history"),
+    enabled: tab === "notifications",
+  });
+
+  const sendNotify = useMutation({
+    mutationFn: (vars: { kind: string; audience: string; title?: string; body?: string }) =>
+      apiFetch<{ sent_count: number; failed_count: number }>("/api/admin/notify", {
+        method: "POST",
+        body: JSON.stringify(vars),
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "notify"] });
+      notify(`Sent to ${res.sent_count}, failed ${res.failed_count}`);
+    },
+    onError: (e: Error) => notify(e.message),
   });
 
   const { data: gameChampions = [] } = useQuery<
@@ -558,16 +595,83 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 </Tile>
             </div>
 
-            <Tile className="bg-card text-cream flex items-center justify-between">
-              <span className="font-display-upper font-extrabold text-xs text-lime">
-                SNACK CATCH CHAMPION
-              </span>
-              <span className="text-sm font-bold">
-                {weeklyLeaders[0]
-                  ? `${weeklyLeaders[0].employee_name} (${weeklyLeaders[0].best_score} pts)`
-                  : "No scores this week"}
-              </span>
-            </Tile>
+            {/* Snacks Ready Broadcast + Game Switch */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Tile className="bg-lime text-ink space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display-upper font-extrabold text-lg">SNACKS READY</h2>
+                  <span className="text-xs font-bold">
+                    {notifyStats?.active_phones ?? 0} phones
+                  </span>
+                </div>
+                <p className="text-xs font-medium opacity-80">
+                  Collect your snacks from the cafeteria.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    aria-label="Snacks ready audience"
+                    value={snacksAudience}
+                    onChange={(e) => setSnacksAudience(e.target.value)}
+                    className="bg-ink text-cream text-xs font-bold rounded-full px-3 py-2"
+                  >
+                    <option value="voted">Voted (Veg + Non-veg)</option>
+                    <option value="everyone">Everyone</option>
+                    <option value="voted_veg">Veg voters</option>
+                    <option value="voted_non_veg">Non-veg voters</option>
+                  </select>
+                  <PillButton
+                    variant="dark"
+                    disabled={sendNotify.isPending}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Send "Snacks are ready" to ${snacksAudience} (${notifyStats?.active_phones ?? 0} active phones)?`
+                        )
+                      ) {
+                        sendNotify.mutate({ kind: "snacks_ready", audience: snacksAudience });
+                      }
+                    }}
+                    className="text-xs py-2"
+                  >
+                    SEND NOW →
+                  </PillButton>
+                </div>
+              </Tile>
+
+              <Tile className="bg-card text-cream flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-display-upper font-extrabold text-sm text-lime">
+                    SNACK CATCH GAME
+                  </p>
+                  <p className="text-xs text-cream/70 mt-1">
+                    {weeklyLeaders[0]
+                      ? `Champ: ${weeklyLeaders[0].employee_name} (${weeklyLeaders[0].best_score} pts)`
+                      : "No scores this week"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next =
+                      (gameSettings?.enable_snack_catch ?? "true") === "true" ? "false" : "true";
+                    await apiFetch("/api/admin/game/settings", {
+                      method: "PUT",
+                      body: JSON.stringify({ enable_snack_catch: next }),
+                    });
+                    queryClient.invalidateQueries({ queryKey: ["admin", "game", "settings"] });
+                    queryClient.invalidateQueries({ queryKey: ["game", "config"] });
+                    notify(`Snack Catch ${next === "true" ? "enabled" : "disabled"}`);
+                  }}
+                  className={`px-4 py-2 rounded-full text-xs font-bold min-h-[44px] ${
+                    (gameSettings?.enable_snack_catch ?? "true") === "true"
+                      ? "bg-lime text-ink"
+                      : "bg-ink text-cream/70 border border-cream/20"
+                  }`}
+                >
+                  {(gameSettings?.enable_snack_catch ?? "true") === "true" ? "ON" : "OFF"}
+                </button>
+              </Tile>
+            </div>
 
             {/* Who Voted What (Admin Override) */}
             <Tile className="bg-card text-cream">
@@ -1183,6 +1287,82 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
               SHARE TO WHATSAPP GROUP
             </PillButton>
           </Tile>
+        )}
+
+        {/* TAB: NOTIFICATIONS */}
+        {tab === "notifications" && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Tile className="bg-lime text-ink">
+                <p className="text-xs font-bold uppercase opacity-75">ACTIVE PHONES</p>
+                <p className="font-display-upper font-extrabold text-4xl mt-1">
+                  {notifyStats?.active_phones ?? 0}
+                </p>
+              </Tile>
+              <Tile className="bg-cream text-ink">
+                <p className="text-xs font-bold uppercase opacity-75">SUBSCRIBED EMPLOYEES</p>
+                <p className="font-display-upper font-extrabold text-4xl mt-1">
+                  {notifyStats?.subscribed_employees ?? 0} / {notifyStats?.total_employees ?? 0}
+                </p>
+              </Tile>
+              <Tile className="bg-card text-cream">
+                <p className="text-xs font-bold uppercase text-cream/70">UNSUBSCRIBED</p>
+                <p className="font-display-upper font-extrabold text-4xl mt-1 text-coral">
+                  {notifyStats?.unsubscribed_employees.length ?? 0}
+                </p>
+              </Tile>
+            </div>
+
+            <Tile className="bg-card text-cream max-w-xl space-y-3">
+              <h2 className="font-display-upper font-extrabold text-lg">CUSTOM BROADCAST</h2>
+              <input
+                placeholder="Title"
+                value={customNotifTitle}
+                onChange={(e) => setCustomNotifTitle(e.target.value)}
+                className="w-full bg-ink text-cream border border-cream/30 rounded-full px-4 py-2 text-sm"
+              />
+              <textarea
+                rows={2}
+                maxLength={140}
+                placeholder="Message (max 140 chars)"
+                value={customNotifBody}
+                onChange={(e) => setCustomNotifBody(e.target.value)}
+                className="w-full bg-ink text-cream border border-cream/30 rounded-2xl p-3 text-sm"
+              />
+              <PillButton
+                onClick={() =>
+                  sendNotify.mutate({
+                    kind: "custom",
+                    audience: "everyone",
+                    title: customNotifTitle,
+                    body: customNotifBody,
+                  })
+                }
+              >
+                SEND BROADCAST
+              </PillButton>
+            </Tile>
+
+            <Tile className="bg-card text-cream">
+              <h2 className="font-display-upper font-extrabold text-base mb-3">SEND HISTORY</h2>
+              <div className="space-y-1.5 text-xs max-h-[240px] overflow-y-auto pr-1">
+                {notifyHistory.map((h) => (
+                  <div
+                    key={h.id}
+                    className="bg-ink rounded-2xl px-3 py-2 flex flex-wrap justify-between gap-2"
+                  >
+                    <div>
+                      <span className="text-lime font-bold uppercase mr-2">{h.kind}</span>
+                      <span>{h.title}</span>
+                    </div>
+                    <span className="text-cream/70">
+                      {h.audience} · Sent {h.sent_count} / Failed {h.failed_count}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Tile>
+          </div>
         )}
 
         {/* TAB: GAME */}

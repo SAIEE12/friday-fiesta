@@ -9,6 +9,7 @@ import {
   Users,
   Gamepad2,
   Settings as SettingsIcon,
+  Bell,
   LogOut,
   X,
 } from "lucide-react";
@@ -19,6 +20,7 @@ export type AdminTabId =
   | "employees"
   | "funfriday"
   | "share"
+  | "notifications"
   | "game"
   | "settings";
 
@@ -35,6 +37,7 @@ const SIDEBAR_TABS: { id: AdminTabId; label: string }[] = [
   { id: "employees", label: "Employees" },
   { id: "funfriday", label: "Fun Friday" },
   { id: "share", label: "Share & QR" },
+  { id: "notifications", label: "Notifications" },
   { id: "game", label: "Game" },
   { id: "settings", label: "Settings" },
 ];
@@ -66,7 +69,8 @@ export function AdminLayout({ tab, onSelectTab, onLogout, children }: AdminLayou
     };
   }, []);
 
-  const isMoreActive = tab === "employees" || tab === "game" || tab === "settings";
+  const isMoreActive =
+    tab === "employees" || tab === "notifications" || tab === "game" || tab === "settings";
 
   const mobileBar = !keyboardOpen
     ? createPortal(
@@ -141,6 +145,7 @@ export function AdminLayout({ tab, onSelectTab, onLogout, children }: AdminLayou
                 </div>
                 {[
                   { id: "employees" as AdminTabId, label: "Employees", icon: Users },
+                  { id: "notifications" as AdminTabId, label: "Notifications", icon: Bell },
                   { id: "game" as AdminTabId, label: "Game", icon: Gamepad2 },
                   { id: "settings" as AdminTabId, label: "Settings", icon: SettingsIcon },
                 ].map((item) => {
