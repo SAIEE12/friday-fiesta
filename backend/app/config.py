@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = ""
     TZ: str = "Asia/Kolkata"
     UPLOAD_DIR: str = "./uploads"
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = "mailto:admin@example.com"
 
     model_config = SettingsConfigDict(
         env_file=".env",
