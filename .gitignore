@@ -12,3 +12,20 @@ backend/uploads/
 frontend/node_modules/
 frontend/dist/
 node_modules/
+
+# secrets and local data
+.env
+.env.*
+!.env.example
+/data/
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+backups/
+
+# dependencies and build output
+node_modules/
+__pycache__/
+.venv/
+dist/
