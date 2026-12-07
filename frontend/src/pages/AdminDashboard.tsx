@@ -1,15 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  LayoutGrid,
-  Vote,
-  Users,
-  PartyPopper,
-  QrCode,
-  Settings as SettingsIcon,
-  Pencil,
-  Trash2,
-} from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   apiFetch,
   Choice,
@@ -25,22 +16,25 @@ import { StickerBadge } from "../components/ui/StickerBadge";
 import { PillButton } from "../components/ui/PillButton";
 import { FoodMark } from "../components/ui/FoodMark";
 import { CountUp } from "../components/ui/CountUp";
+import { AdminLayout, AdminTabId } from "../components/AdminLayout";
+import { ShareModal } from "../components/ShareModal";
 
-type TabId = "dashboard" | "poll" | "employees" | "funfriday" | "share" | "settings";
-
-const TABS: { id: TabId; label: string; icon: typeof LayoutGrid }[] = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutGrid },
-  { id: "poll", label: "Poll", icon: Vote },
-  { id: "employees", label: "Employees", icon: Users },
-  { id: "funfriday", label: "Fun Friday", icon: PartyPopper },
-  { id: "share", label: "Share & QR", icon: QrCode },
-  { id: "settings", label: "Settings", icon: SettingsIcon },
-];
+const TAB_TITLES: Record<AdminTabId, string> = {
+  dashboard: "SNACK COUNT",
+  poll: "POLL",
+  employees: "EMPLOYEES",
+  funfriday: "FUN FRIDAY",
+  share: "SHARE & QR",
+  game: "GAME",
+  settings: "SETTINGS",
+};
 
 export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<TabId>("dashboard");
+  const [tab, setTab] = useState<AdminTabId>("dashboard");
   const [toast, setToast] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [conflictPollId, setConflictPollId] = useState<number | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -89,6 +83,56 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
     queryFn: () => apiFetch("/api/game/leaderboard?scope=week"),
   });
 
+  const { data: gameSettings } = useQuery<Record<string, string>>({
+    queryKey: ["admin", "game", "settings"],
+    queryFn: () => apiFetch("/api/admin/game/settings"),
+    enabled: tab === "game",
+  });
+
+  const { data: gameScores = [] } = useQuery<
+    { id: number; employee_name: string; score: number; round_seconds: number; played_at: string }[]
+  >({
+    queryKey: ["admin", "game", "scores"],
+    queryFn: () => apiFetch("/api/admin/game/scores"),
+    enabled: tab === "game",
+  });
+
+  const { data: gameChampions = [] } = useQuery<
+    { id: number; week_start: string; employee_name: string; score: number }[]
+  >({
+    queryKey: ["admin", "game", "champions"],
+    queryFn: () => apiFetch("/api/admin/game/champions"),
+    enabled: tab === "game",
+  });
+
+  const [gameDraft, setGameDraft] = useState<Record<string, string>>({});
+  const saveGameSettings = useMutation({
+    mutationFn: () =>
+      apiFetch("/api/admin/game/settings", {
+        method: "PUT",
+        body: JSON.stringify(gameDraft),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "game", "settings"] });
+      notify("Game settings saved");
+    },
+    onError: (e: Error) => notify(e.message),
+  });
+
+  // Esc + scroll lock for conflict modal
+  useEffect(() => {
+    if (conflictPollId === null) return;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConflictPollId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = "";
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [conflictPollId]);
+
   // Override vote
   const overrideVote = useMutation({
     mutationFn: (vars: { poll_id: number; employee_id: number; choice: Choice }) =>
@@ -132,11 +176,22 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
 
   const latestFF = funFridays[0];
   const appUrl = adminSettings?.public_app_url || "";
+  const placeholderUrl = adminSettings?.message_link_text?.trim() || "";
+  const displayLink = placeholderUrl || appUrl;
   const isLocalhostUrl =
     !appUrl || appUrl.includes("localhost") || appUrl.includes("127.0.0.1");
-  const waShareUrl = `https://wa.me/?text=${encodeURIComponent(
-    `Friday Snacks Poll is OPEN! Vote before ${adminSettings?.poll_close_time || "1:00 PM"}: ${appUrl}`
-  )}`;
+  const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const whenPhrase = currentPoll?.poll_date
+    ? currentPoll.poll_date === todayIst
+      ? "today"
+      : `on *${new Date(`${currentPoll.poll_date}T00:00:00`).toLocaleDateString("en-IN", {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        })}*`
+    : "today";
+  const ctaLine = placeholderUrl ? "Scan the QR to vote:" : "Vote here:";
+  const defaultShareMessage = `*Friday Fiesta* 🍽️\nSnacks poll is open. Veg or non-veg?\nVote before *1:00 PM* ${whenPhrase}.\n\n${ctaLine}\n${displayLink}`;
 
   const handleCopyCaterer = async () => {
     if (!pollDetails?.caterer_summary) return;
@@ -255,7 +310,8 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
       });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["poll", "current"] });
+      setConflictPollId(null);
+      queryClient.invalidateQueries({ queryKey: ["poll"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "polls"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
       notify(
@@ -263,6 +319,31 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
           ? "Poll created / opened"
           : `Poll created & repeat (${pollRepeat}) saved`
       );
+    },
+    onError: (e: Error) => {
+      if (e.message.startsWith("POLL_EXISTS:")) {
+        const id = Number(e.message.split(":")[1]);
+        setConflictPollId(id);
+      } else {
+        notify(e.message);
+      }
+    },
+  });
+
+  const startFreshPoll = useMutation({
+    mutationFn: (oldPollId: number) =>
+      apiFetch(`/api/admin/poll/${oldPollId}/start-fresh`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(pollDateInput ? { poll_date: pollDateInput } : {}),
+          ...(pollCloseInput ? { closes_at: new Date(pollCloseInput).toISOString() } : {}),
+        }),
+      }),
+    onSuccess: () => {
+      setConflictPollId(null);
+      queryClient.invalidateQueries({ queryKey: ["poll"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "polls"] });
+      notify("Archived old poll & started fresh at 0 votes");
     },
     onError: (e: Error) => notify(e.message),
   });
@@ -353,49 +434,12 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   };
 
   return (
-    <div className="min-h-screen bg-ink text-cream flex flex-col md:flex-row pb-20 md:pb-0">
-      {/* Desktop Left Sidebar (190px) */}
-      <aside className="hidden md:flex flex-col justify-between w-[190px] shrink-0 p-5 border-r border-card">
-        <div>
-          <div className="font-display-upper font-extrabold text-xl tracking-tight mb-8">
-            FIESTA<span className="text-lime">.</span>
-          </div>
-          <nav className="space-y-1.5" aria-label="Admin navigation">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`w-full text-left px-4 py-2.5 rounded-full font-bold text-sm transition-colors min-h-[44px] cursor-pointer ${
-                  tab === t.id
-                    ? "bg-lime text-ink"
-                    : "text-cream/80 hover:text-cream hover:bg-card"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
-
-        <button
-          type="button"
-          onClick={onLogout}
-          className="text-left text-xs text-cream/60 hover:text-cream px-4 py-2 min-h-[44px]"
-        >
-          Log out
-        </button>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 p-4 pb-28 md:p-7 md:pb-7 max-w-[1200px]">
+    <AdminLayout tab={tab} onSelectTab={setTab} onLogout={onLogout}>
         {/* Header Row */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="font-display-upper font-extrabold text-[32px] md:text-[40px] leading-none">
-              {tab === "dashboard"
-                ? "SNACK COUNT"
-                : TABS.find((t) => t.id === tab)?.label.toUpperCase()}
+              {TAB_TITLES[tab]}
             </h1>
           </div>
           <StickerBadge rotate="rotate-2">
@@ -463,16 +507,9 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                     alt="Poll QR Code"
                     className="w-36 h-36 mx-auto rounded-xl mb-3"
                   />
-                  <a
-                    href={waShareUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block"
-                  >
-                    <PillButton fullWidth className="text-xs py-2.5">
-                      WHATSAPP GROUP
-                    </PillButton>
-                  </a>
+                  <PillButton fullWidth onClick={() => setShareOpen(true)} className="text-xs py-2.5">
+                    WHATSAPP GROUP
+                  </PillButton>
                 </Tile>
 
                 <Tile className="bg-blue text-cream">
@@ -549,9 +586,9 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
           </div>
         )}
 
-        {/* TAB: POLL */}
+        {/* TAB: POLL (2-column on desktop) */}
         {tab === "poll" && (
-          <div className="space-y-4 max-w-xl">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             <Tile className="bg-card text-cream space-y-4">
               <h2 className="font-display-upper font-extrabold text-xl">POLL CONTROLS</h2>
               <p className="text-sm text-cream/80">
@@ -1064,10 +1101,127 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 PRINT
               </PillButton>
             </div>
-            <a href={waShareUrl} target="_blank" rel="noreferrer" className="block">
-              <PillButton fullWidth>SHARE TO WHATSAPP GROUP</PillButton>
-            </a>
+            <PillButton fullWidth onClick={() => setShareOpen(true)}>
+              SHARE TO WHATSAPP GROUP
+            </PillButton>
           </Tile>
+        )}
+
+        {/* TAB: GAME */}
+        {tab === "game" && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Tile className="bg-lime text-ink">
+                <p className="text-xs font-bold uppercase opacity-75">PLAYS TODAY</p>
+                <p className="font-display-upper font-extrabold text-4xl mt-1">
+                  {gameScores.length}
+                </p>
+              </Tile>
+              <Tile className="bg-cream text-ink">
+                <p className="text-xs font-bold uppercase opacity-75">TOP SCORE THIS WEEK</p>
+                <p className="font-display-upper font-extrabold text-4xl mt-1">
+                  {weeklyLeaders[0]?.best_score ?? 0}
+                </p>
+              </Tile>
+              <Tile className="bg-blue text-cream flex flex-col justify-between">
+                <p className="text-xs font-bold uppercase text-cream/80">TEST PLAY</p>
+                <a href="/play?test=1" target="_blank" rel="noreferrer" className="mt-2 block">
+                  <PillButton fullWidth className="text-xs py-2">
+                    OPEN /PLAY?TEST=1 →
+                  </PillButton>
+                </a>
+              </Tile>
+            </div>
+
+            <Tile className="bg-card text-cream max-w-xl space-y-3">
+              <h2 className="font-display-upper font-extrabold text-lg">GAME SETTINGS</h2>
+              {[
+                ["round_seconds", "Round Length (15–60s)"],
+                ["good_points", "Good Item Points"],
+                ["golden_points", "Golden Item Points"],
+                ["bad_points", "Bad Item Penalty"],
+                ["cooldown_seconds", "Cooldown Seconds"],
+                ["top_n", "Leaderboard Top N (5–20)"],
+                ["prize_text", "Champion Prize Text"],
+              ].map(([k, label]) => (
+                <div key={k}>
+                  <label className="block text-xs font-bold uppercase text-cream/70 mb-1">
+                    {label}
+                  </label>
+                  <input
+                    value={gameDraft[k] ?? gameSettings?.[k] ?? ""}
+                    onChange={(e) => setGameDraft((p) => ({ ...p, [k]: e.target.value }))}
+                    className="w-full bg-ink text-cream border border-cream/30 rounded-full px-4 py-2 text-sm"
+                  />
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-3 pt-2">
+                <PillButton onClick={() => saveGameSettings.mutate()}>SAVE GAME SETTINGS</PillButton>
+                <PillButton
+                  variant="dark"
+                  onClick={async () => {
+                    if (!window.confirm("Archive current scores and save weekly champion?")) return;
+                    await apiFetch("/api/admin/game/reset", { method: "POST" });
+                    queryClient.invalidateQueries({ queryKey: ["admin", "game"] });
+                    queryClient.invalidateQueries({ queryKey: ["game", "leaderboard"] });
+                    notify("Leaderboard archived & reset");
+                  }}
+                >
+                  RESET NOW
+                </PillButton>
+              </div>
+            </Tile>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <Tile className="bg-card text-cream">
+                <h2 className="font-display-upper font-extrabold text-base mb-3">
+                  RECENT SCORES
+                </h2>
+                <div className="space-y-1.5 text-sm max-h-[240px] overflow-y-auto pr-1">
+                  {gameScores.map((s) => (
+                    <div
+                      key={s.id}
+                      className="bg-ink rounded-2xl px-3 py-2 flex items-center justify-between"
+                    >
+                      <span>
+                        {s.employee_name} · <strong className="text-lime">{s.score}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Delete score ${s.id}`}
+                        onClick={async () => {
+                          await apiFetch(`/api/admin/game/scores/${s.id}`, { method: "DELETE" });
+                          queryClient.invalidateQueries({ queryKey: ["admin", "game", "scores"] });
+                          notify("Score deleted");
+                        }}
+                        className="text-coral p-1.5"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </Tile>
+
+              <Tile className="bg-card text-cream">
+                <h2 className="font-display-upper font-extrabold text-base mb-3">
+                  HALL OF FAME (LAST 8)
+                </h2>
+                <div className="space-y-1.5 text-sm">
+                  {gameChampions.map((c) => (
+                    <div
+                      key={c.id}
+                      className="bg-ink rounded-2xl px-3 py-2 flex items-center justify-between"
+                    >
+                      <span className="text-lime font-bold">{c.week_start}</span>
+                      <span>{c.employee_name}</span>
+                      <span className="font-display-upper font-bold">{c.score} PTS</span>
+                    </div>
+                  ))}
+                </div>
+              </Tile>
+            </div>
+          </div>
         )}
 
         {/* TAB: SETTINGS */}
@@ -1077,6 +1231,7 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
               <h2 className="font-display-upper font-extrabold text-xl">SETTINGS</h2>
               {[
                 ["public_app_url", "Public App URL"],
+                ["message_link_text", "Link text shown in messages (blank = real URL)"],
                 ["poll_close_time", "Poll Close Time (HH:MM)"],
                 ["fun_friday_start_time", "Fun Friday Start Time (HH:MM)"],
                 ["reminder_time", "Reminder Time (HH:MM)"],
@@ -1201,41 +1356,75 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
             </Tile>
           </div>
         )}
-      </main>
+      <ShareModal
+        open={shareOpen}
+        initialMessage={defaultShareMessage}
+        realUrl={appUrl}
+        placeholderUrl={placeholderUrl}
+        onClose={() => setShareOpen(false)}
+        onShared={(msg) => {
+          notify(msg);
+          queryClient.invalidateQueries({ queryKey: ["admin", "notifications"] });
+        }}
+      />
 
-      {/* Mobile Bottom Tab Bar */}
-      <nav
-        aria-label="Mobile admin navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 bg-card border-t border-cream/10 grid grid-cols-6 gap-1 px-2 py-2 z-40"
-      >
-        {TABS.map((t) => {
-          const Icon = t.icon;
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              aria-label={t.label}
-              title={t.label}
-              className={`flex items-center justify-center rounded-full h-11 w-full transition-colors ${
-                active ? "bg-lime text-ink" : "text-cream/75 hover:text-cream"
-              }`}
+      {conflictPollId !== null && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="conflict-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={() => setConflictPollId(null)}
+            className="fixed inset-0 bg-ink/60"
+            aria-hidden="true"
+          />
+          <Tile className="relative z-10 bg-card text-cream max-w-md w-full space-y-4 border-2 border-cream/20">
+            <h2
+              id="conflict-modal-title"
+              className="font-display-upper font-extrabold text-xl text-lime"
             >
-              <Icon className="w-5 h-5" strokeWidth={2.2} />
-            </button>
-          );
-        })}
-      </nav>
+              POLL ALREADY EXISTS
+            </h2>
+            <p className="text-sm text-cream/85">
+              A poll already exists for this date. Reopen it with its existing votes, or archive it
+              and start a fresh poll at 0 votes?
+            </p>
+            <div className="flex flex-col gap-2.5">
+              <PillButton
+                fullWidth
+                variant="cream"
+                onClick={() => {
+                  togglePollStatus.mutate({ id: conflictPollId, status: "open" });
+                  setConflictPollId(null);
+                }}
+              >
+                REOPEN WITH EXISTING VOTES
+              </PillButton>
+              <PillButton fullWidth onClick={() => startFreshPoll.mutate(conflictPollId)}>
+                ARCHIVE OLD + START FRESH (0 VOTES)
+              </PillButton>
+              <button
+                type="button"
+                onClick={() => setConflictPollId(null)}
+                className="w-full text-center text-sm font-bold text-cream/75 hover:text-cream min-h-[44px]"
+              >
+                Cancel
+              </button>
+            </div>
+          </Tile>
+        </div>
+      )}
 
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 right-6 bg-lime text-ink font-display-upper font-bold text-xs px-4 py-2.5 rounded-full border-2 border-ink shadow-[3px_3px_0_#0E0E10] z-50"
+          className="fixed bottom-20 lg:bottom-6 right-6 bg-lime text-ink font-display-upper font-bold text-xs px-4 py-2.5 rounded-full border-2 border-ink shadow-[3px_3px_0_#0E0E10] z-50"
         >
           {toast}
         </div>
       )}
-    </div>
+    </AdminLayout>
   );
 }
