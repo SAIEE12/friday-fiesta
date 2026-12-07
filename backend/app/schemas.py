@@ -22,6 +22,7 @@ class EmployeeAdmin(BaseModel):
     default_diet: str | None = None
     phone: str | None = None
     is_active: bool
+    hide_from_leaderboard: bool = False
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -41,6 +42,7 @@ class EmployeeUpdate(BaseModel):
     default_diet: ChoiceType | None = None
     phone: str | None = Field(default=None, max_length=30)
     is_active: bool | None = None
+    hide_from_leaderboard: bool | None = None
 
 
 class EmployeeImportRequest(BaseModel):
@@ -143,15 +145,20 @@ class SettingsUpdateRequest(BaseModel):
     reminder_time: str | None = None
     no_repeat_events: str | None = None
     public_app_url: str | None = None
+    message_link_text: str | None = Field(default=None, max_length=120)
     enable_snack_catch: str | None = None
+    msg_poll_open: str | None = None
+    msg_reminder: str | None = None
+    msg_final_count: str | None = None
+    msg_fun_friday: str | None = None
     new_admin_pin: str | None = Field(default=None, min_length=4, max_length=12)
 
 
 class GameScoreSubmit(BaseModel):
     employee_id: int
-    score: int = Field(..., ge=-100, le=250)
-    duration_sec: float = Field(..., ge=25, le=45)
-    catches: int = Field(..., ge=0, le=200)
+    score: int = Field(..., ge=-500, le=1000)
+    duration_sec: float = Field(..., ge=10, le=90)
+    catches: int = Field(..., ge=0, le=500)
 
 
 class GameScoreResult(BaseModel):
