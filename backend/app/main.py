@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import qrcode
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from sqlalchemy.orm import Session
@@ -30,7 +30,9 @@ from .models import (
     Employee,
     FunFriday,
     FunFridayConductor,
+    GameChampion,
     GameScore,
+    GameSetting,
     Notification,
     Poll,
     Setting,
@@ -68,6 +70,7 @@ from .services import (
     close_expired_polls,
     create_weekly_poll_if_needed,
     ensure_auto_fun_friday,
+    get_game_settings_dict,
     get_next_auto_create_dt,
     get_settings_dict,
     get_upcoming_friday,
@@ -135,10 +138,79 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/og-image.png")
+def get_og_image(db: Session = Depends(get_db)):
+    from PIL import ImageDraw
+
+    cfg = get_settings_dict(db)
+    app_url = cfg.get("public_app_url", settings.PUBLIC_APP_URL)
+
+    img = Image.new("RGB", (1200, 630), "#0E0E10")
+    draw = ImageDraw.Draw(img)
+
+    # Lime accent block on right for QR
+    draw.rounded_rectangle([760, 65, 1135, 565], radius=36, fill="#D4FF3F")
+    qr = qrcode.QRCode(version=1, box_size=9, border=2)
+    qr.add_data(app_url)
+    qr.make(fit=True)
+    qr_img = qr.make_image(fill_color="#0E0E10", back_color="#F5F0E6").convert("RGB").resize((300, 300))
+    img.paste(qr_img, (798, 120))
+
+    # Left brand text blocks
+    draw.text((70, 90), "FIESTA.", fill="#D4FF3F")
+    draw.text((70, 170), "VEG OR NON-VEG?", fill="#F5F0E6")
+    draw.rounded_rectangle([70, 290, 260, 370], radius=20, fill="#D4FF3F")
+    draw.rounded_rectangle([285, 290, 520, 370], radius=20, fill="#FF6B4A")
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@app.get("/api/og", response_class=HTMLResponse)
+def get_og_html(db: Session = Depends(get_db)):
+    cfg = get_settings_dict(db)
+    app_url = cfg.get("public_app_url", settings.PUBLIC_APP_URL).rstrip("/")
+    close_time = cfg.get("poll_close_time", "13:00")
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fiesta. | Friday Snacks</title>
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Friday Fiesta: Veg or non-veg?" />
+  <meta property="og:description" content="Vote before {close_time}" />
+  <meta property="og:image" content="{app_url}/api/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:url" content="{app_url}/" />
+  <meta name="twitter:card" content="summary_large_image" />
+</head>
+<body>Redirecting to Fiesta...</body>
+</html>"""
+    return HTMLResponse(content=html)
+
+
 @app.get("/api/poll/current", response_model=PollPublicResponse | None)
 def get_current_poll(db: Session = Depends(get_db)):
     close_expired_polls(db)
-    poll = db.query(Poll).order_by(Poll.poll_date.desc(), Poll.id.desc()).first()
+    open_poll = (
+        db.query(Poll)
+        .filter(Poll.status == "open")
+        .order_by(Poll.poll_date.desc(), Poll.created_at.desc(), Poll.id.desc())
+        .first()
+    )
+    poll = open_poll or (
+        db.query(Poll)
+        .filter(Poll.status != "archived")
+        .order_by(Poll.poll_date.desc(), Poll.created_at.desc(), Poll.id.desc())
+        .first()
+    )
     if not poll:
         return None
     return PollPublicResponse(
@@ -148,6 +220,16 @@ def get_current_poll(db: Session = Depends(get_db)):
         status=poll.status,
         counts=_compute_poll_counts(db, poll),
     )
+
+
+@app.get("/api/poll/{poll_id}/my-vote")
+def get_my_vote(poll_id: int, employee_id: int, db: Session = Depends(get_db)):
+    vote = (
+        db.query(Vote)
+        .filter(Vote.poll_id == poll_id, Vote.employee_id == employee_id)
+        .first()
+    )
+    return {"choice": vote.choice if vote else None}
 
 
 @app.get("/api/employees", response_model=list[EmployeePublic])
@@ -243,11 +325,15 @@ def get_public_settings(db: Session = Depends(get_db)):
 def _compute_leaderboard(db: Session, scope: str, limit: int = 10) -> list[LeaderboardEntry]:
     from sqlalchemy import func
 
-    q = db.query(
-        GameScore.employee_id,
-        Employee.name,
-        func.max(GameScore.score).label("best_score"),
-    ).join(Employee, Employee.id == GameScore.employee_id)
+    q = (
+        db.query(
+            GameScore.employee_id,
+            Employee.name,
+            func.max(GameScore.score).label("best_score"),
+        )
+        .join(Employee, Employee.id == GameScore.employee_id)
+        .filter(GameScore.is_archived == False, Employee.hide_from_leaderboard == False)  # noqa: E712
+    )
 
     if scope == "week":
         q = q.filter(GameScore.week_start == get_week_start_ist())
@@ -269,37 +355,86 @@ def _compute_leaderboard(db: Session, scope: str, limit: int = 10) -> list[Leade
     ]
 
 
+@app.get("/api/game/config")
+def get_game_config(db: Session = Depends(get_db)):
+    gs = get_game_settings_dict(db)
+    return {
+        "enable_snack_catch": gs["enable_snack_catch"] == "true",
+        "availability": gs["availability"],
+        "round_seconds": int(gs["round_seconds"]),
+        "difficulty": gs["difficulty"],
+        "good_points": int(gs["good_points"]),
+        "golden_points": int(gs["golden_points"]),
+        "bad_points": int(gs["bad_points"]),
+        "top_n": int(gs["top_n"]),
+        "hide_leaderboard": gs["hide_leaderboard"] == "true",
+        "prize_text": gs["prize_text"],
+        "sound_default": gs["sound_default"] == "on",
+    }
+
+
 @app.post("/api/game/score", response_model=GameScoreResult)
 def submit_game_score(payload: GameScoreSubmit, db: Session = Depends(get_db)):
+    gs = get_game_settings_dict(db)
+    if gs["enable_snack_catch"] != "true":
+        raise HTTPException(status_code=403, detail="Snack Catch is currently disabled")
+
     emp = db.query(Employee).filter(Employee.id == payload.employee_id, Employee.is_active == True).first()  # noqa: E712
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    if payload.score > payload.catches * 5:
-        raise HTTPException(status_code=400, detail="Invalid score for catch count")
+    round_sec = int(gs["round_seconds"])
+    golden_pts = int(gs["golden_points"])
+    max_theoretical = round_sec * 8
+    if payload.score > payload.catches * golden_pts or payload.score > max_theoretical:
+        raise HTTPException(status_code=400, detail="Invalid score for round settings")
 
     now_utc = datetime.now(timezone.utc)
+    cooldown = int(gs["cooldown_seconds"])
     last_play = (
         db.query(GameScore)
-        .filter(GameScore.employee_id == emp.id)
+        .filter(GameScore.employee_id == emp.id, GameScore.is_archived == False)  # noqa: E712
         .order_by(GameScore.played_at.desc())
         .first()
     )
-    if last_play:
+    if last_play and cooldown > 0:
         played_at = last_play.played_at if last_play.played_at.tzinfo else last_play.played_at.replace(tzinfo=timezone.utc)
-        if (now_utc - played_at).total_seconds() < 25:
-            raise HTTPException(status_code=429, detail="Too many submissions. Wait 25 seconds.")
+        if (now_utc - played_at).total_seconds() < cooldown:
+            raise HTTPException(status_code=429, detail=f"Too many submissions. Wait {cooldown} seconds.")
+
+    max_daily = int(gs["max_plays_per_day"])
+    if max_daily > 0:
+        today_start_ist = datetime.combine(datetime.now(IST).date(), datetime.min.time(), tzinfo=IST).astimezone(timezone.utc)
+        today_count = (
+            db.query(GameScore)
+            .filter(GameScore.employee_id == emp.id, GameScore.played_at >= today_start_ist)
+            .count()
+        )
+        if today_count >= max_daily:
+            raise HTTPException(status_code=429, detail="Daily play limit reached")
 
     week_start = get_week_start_ist()
     prev_best_row = (
         db.query(GameScore)
-        .filter(GameScore.employee_id == emp.id, GameScore.week_start == week_start)
+        .filter(
+            GameScore.employee_id == emp.id,
+            GameScore.week_start == week_start,
+            GameScore.is_archived == False,  # noqa: E712
+        )
         .order_by(GameScore.score.desc())
         .first()
     )
     is_pb = prev_best_row is None or payload.score > prev_best_row.score
 
-    db.add(GameScore(employee_id=emp.id, score=payload.score, played_at=now_utc, week_start=week_start))
+    db.add(
+        GameScore(
+            employee_id=emp.id,
+            score=payload.score,
+            round_seconds=round_sec,
+            played_at=now_utc,
+            week_start=week_start,
+        )
+    )
     db.commit()
 
     board = _compute_leaderboard(db, "week", limit=100)
@@ -310,14 +445,112 @@ def submit_game_score(payload: GameScoreSubmit, db: Session = Depends(get_db)):
 
 @app.get("/api/game/leaderboard", response_model=list[LeaderboardEntry])
 def get_game_leaderboard(scope: str = "week", db: Session = Depends(get_db)):
-    return _compute_leaderboard(db, "all" if scope == "all" else "week", limit=10)
+    gs = get_game_settings_dict(db)
+    if gs["hide_leaderboard"] == "true":
+        return []
+    limit = int(gs["top_n"])
+    return _compute_leaderboard(db, "all" if scope == "all" else "week", limit=limit)
 
 
-@app.delete("/api/admin/game/leaderboard")
-def admin_reset_leaderboard(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
-    db.query(GameScore).delete()
+@app.get("/api/admin/game/settings")
+def admin_get_game_settings(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    return get_game_settings_dict(db)
+
+
+@app.put("/api/admin/game/settings")
+def admin_update_game_settings(
+    payload: dict,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin),
+):
+    if "round_seconds" in payload:
+        rs = int(payload["round_seconds"])
+        if rs < 15 or rs > 60:
+            raise HTTPException(status_code=400, detail="round_seconds must be between 15 and 60")
+    if "top_n" in payload:
+        tn = int(payload["top_n"])
+        if tn < 5 or tn > 20:
+            raise HTTPException(status_code=400, detail="top_n must be between 5 and 20")
+
+    for k, v in payload.items():
+        row = db.query(GameSetting).filter(GameSetting.key == k).first()
+        if row:
+            row.value = str(v)
+        else:
+            db.add(GameSetting(key=k, value=str(v)))
+    db.commit()
+    return get_game_settings_dict(db)
+
+
+@app.post("/api/admin/game/reset")
+def admin_reset_game_leaderboard(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    board = _compute_leaderboard(db, "week", limit=1)
+    if board:
+        champ = board[0]
+        db.add(
+            GameChampion(
+                week_start=get_week_start_ist(),
+                employee_id=champ.employee_id,
+                score=champ.best_score,
+            )
+        )
+    db.query(GameScore).filter(GameScore.is_archived == False).update({"is_archived": True})  # noqa: E712
     db.commit()
     return {"ok": True}
+
+
+@app.get("/api/admin/game/scores")
+def admin_list_game_scores(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    rows = (
+        db.query(GameScore)
+        .filter(GameScore.is_archived == False)  # noqa: E712
+        .order_by(GameScore.played_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "employee_id": r.employee_id,
+            "employee_name": r.employee.name,
+            "score": r.score,
+            "round_seconds": r.round_seconds,
+            "played_at": r.played_at,
+        }
+        for r in rows
+    ]
+
+
+@app.delete("/api/admin/game/scores/{score_id}")
+def admin_delete_game_score(score_id: int, db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    row = db.query(GameScore).filter(GameScore.id == score_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Score not found")
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/admin/game/champions")
+def admin_list_champions(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    rows = db.query(GameChampion).order_by(GameChampion.week_start.desc(), GameChampion.id.desc()).limit(8).all()
+    return [
+        {
+            "id": r.id,
+            "week_start": r.week_start,
+            "employee_name": r.employee.name,
+            "score": r.score,
+        }
+        for r in rows
+    ]
+
+
+@app.post("/api/admin/share-log")
+def admin_log_share(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
+    t_str = datetime.now(IST).strftime("%I:%M %p").lstrip("0")
+    db.add(Notification(type="share", message=f"Poll link shared, {t_str}", is_read=False))
+    db.commit()
+    return {"ok": True, "time": t_str}
 
 
 # ─── ADMIN AUTH ────────────────────────────────────────────────────────────────
@@ -421,6 +654,8 @@ def admin_update_employee(
         emp.phone = payload.phone.strip() or None
     if payload.is_active is not None:
         emp.is_active = payload.is_active
+    if payload.hide_from_leaderboard is not None:
+        emp.hide_from_leaderboard = payload.hide_from_leaderboard
     db.commit()
     db.refresh(emp)
     return emp
@@ -491,19 +726,15 @@ def admin_create_poll(
     _: dict = Depends(require_admin),
 ):
     poll_date = payload.poll_date or get_upcoming_friday()
-    existing = db.query(Poll).filter(Poll.poll_date == poll_date).first()
+    existing = (
+        db.query(Poll)
+        .filter(Poll.poll_date == poll_date, Poll.status != "archived")
+        .first()
+    )
     if existing:
-        existing.status = "open"
-        if payload.closes_at:
-            existing.closes_at = payload.closes_at
-        db.commit()
-        db.refresh(existing)
-        return PollPublicResponse(
-            id=existing.id,
-            poll_date=existing.poll_date,
-            closes_at=existing.closes_at,
-            status=existing.status,
-            counts=_compute_poll_counts(db, existing),
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"POLL_EXISTS:{existing.id}",
         )
 
     cfg = get_settings_dict(db)
@@ -519,6 +750,35 @@ def admin_create_poll(
         closes_at=poll.closes_at,
         status=poll.status,
         counts=_compute_poll_counts(db, poll),
+    )
+
+
+@app.post("/api/admin/poll/{poll_id}/start-fresh", response_model=PollPublicResponse, status_code=201)
+def admin_start_fresh_poll(
+    poll_id: int,
+    payload: PollCreateRequest,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin),
+):
+    old_poll = db.query(Poll).filter(Poll.id == poll_id).first()
+    if not old_poll:
+        raise HTTPException(status_code=404, detail="Poll not found")
+    old_poll.status = "archived"
+
+    poll_date = payload.poll_date or old_poll.poll_date
+    cfg = get_settings_dict(db)
+    close_t = parse_hhmm(cfg.get("poll_close_time", "13:00"))
+    closes_at = payload.closes_at or datetime.combine(poll_date, close_t, tzinfo=IST).astimezone(timezone.utc)
+    new_poll = Poll(poll_date=poll_date, closes_at=closes_at, status="open", created_by="admin")
+    db.add(new_poll)
+    db.commit()
+    db.refresh(new_poll)
+    return PollPublicResponse(
+        id=new_poll.id,
+        poll_date=new_poll.poll_date,
+        closes_at=new_poll.closes_at,
+        status=new_poll.status,
+        counts=_compute_poll_counts(db, new_poll),
     )
 
 
@@ -731,6 +991,8 @@ def admin_update_settings(
     _: dict = Depends(require_admin),
 ):
     data = payload.model_dump(exclude_none=True)
+    if "message_link_text" in data and " " in data["message_link_text"]:
+        raise HTTPException(status_code=400, detail="message_link_text cannot contain spaces")
     new_pin = data.pop("new_admin_pin", None)
     if new_pin:
         row = db.query(Setting).filter(Setting.key == "admin_pin_hash").first()
