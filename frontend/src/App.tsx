@@ -7,6 +7,7 @@ import { AdminPinPage } from "./pages/AdminPinPage";
 import { AdminDashboard } from "./pages/AdminDashboard";
 
 const SnackCatchPage = lazy(() => import("./pages/SnackCatchPage"));
+const FunFridayPage = lazy(() => import("./pages/FunFridayPage"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -59,6 +60,7 @@ function AdminRoute() {
 function TitleSync() {
   const { pathname } = useLocation();
   useEffect(() => {
+    window.scrollTo(0, 0);
     document.title = pathname.startsWith("/admin")
       ? "Fiesta. Admin"
       : "Fiesta. | Friday Snacks";
@@ -84,6 +86,20 @@ export default function App() {
                 }
               >
                 <SnackCatchPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/fun-friday"
+            element={
+              <Suspense
+                fallback={
+                  <div className="min-h-screen bg-ink text-cream flex items-center justify-center font-display-upper">
+                    LOADING...
+                  </div>
+                }
+              >
+                <FunFridayPage />
               </Suspense>
             }
           />
