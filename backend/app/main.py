@@ -84,7 +84,16 @@ IST = ZoneInfo(settings.TZ)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import logging
+    import re
+
     Base.metadata.create_all(bind=engine)
+    pub_url = settings.PUBLIC_APP_URL
+    if pub_url.startswith("http://") or re.search(r":\d+", pub_url.replace("http://", "").replace("https://", "")) or re.search(r"\d+\.\d+\.\d+\.\d+", pub_url):
+        logging.getLogger("uvicorn").warning(
+            "PUBLIC_APP_URL (%s) uses http, a raw IP, or a port. Set an https:// hostname for WhatsApp one-tap QR share and link previews.",
+            pub_url,
+        )
     start_scheduler()
     yield
     stop_scheduler()
@@ -284,7 +293,8 @@ def get_current_fun_friday(db: Session = Depends(get_db)):
     ensure_auto_fun_friday(db, today)
     ff = (
         db.query(FunFriday)
-        .filter(FunFriday.event_date == today, FunFriday.is_cancelled == False)  # noqa: E712
+        .filter(FunFriday.event_date >= today, FunFriday.is_cancelled == False)  # noqa: E712
+        .order_by(FunFriday.event_date.asc())
         .first()
     )
     if not ff:
@@ -294,11 +304,16 @@ def get_current_fun_friday(db: Session = Depends(get_db)):
 
 @app.get("/api/funfriday/history", response_model=list[FunFridayOut])
 def get_fun_friday_history(db: Session = Depends(get_db)):
+    today = datetime.now(IST).date()
     rows = (
         db.query(FunFriday)
-        .filter(FunFriday.is_cancelled == False)  # noqa: E712
+        .filter(
+            FunFriday.event_date < today,
+            FunFriday.is_cancelled == False,  # noqa: E712
+            FunFriday.announced == True,  # noqa: E712
+        )
         .order_by(FunFriday.event_date.desc())
-        .limit(24)
+        .limit(50)
         .all()
     )
     return [_ff_to_out(r) for r in rows]
@@ -581,12 +596,17 @@ def admin_login(
 
     clear_failed_attempts(client_ip)
     token = create_admin_token()
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto") == "https"
+        or settings.PUBLIC_APP_URL.startswith("https://")
+    )
     response.set_cookie(
         key=COOKIE_NAME,
         value=token,
         httponly=True,
         samesite="lax",
-        secure=request.url.scheme == "https",
+        secure=is_https,
         max_age=8 * 3600,
         path="/",
     )
