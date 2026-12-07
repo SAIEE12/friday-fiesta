@@ -73,6 +73,7 @@ import { CountUp } from "../components/ui/CountUp";
 import { PillButton } from "../components/ui/PillButton";
 import { NamePicker } from "../components/ui/NamePicker";
 import { FunFridayBoard } from "../components/FunFridayBoard";
+import { NotifyBell } from "../components/NotifyModal";
 import { formatName } from "../lib/formatName";
 
 const STORAGE_NAME_KEY = "fiesta_selected_employee_id";
@@ -142,6 +143,7 @@ export function PollPage() {
     queryKey: ["funfriday", "current"],
     queryFn: () => apiFetch("/api/funfriday/current"),
     refetchInterval: 30000,
+    refetchOnWindowFocus: true,
   });
 
   const { data: ffHistory = [], isLoading: ffHistoryLoading } = useQuery<FunFriday[]>({
@@ -172,6 +174,24 @@ export function PollPage() {
   const { data: pubSettings } = useQuery<PublicSettings>({
     queryKey: ["settings", "public"],
     queryFn: () => apiFetch("/api/settings/public"),
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
+  });
+
+  const { data: latestAnnouncement } = useQuery<{
+    id: number;
+    title: string;
+    body: string;
+    created_at: string;
+  } | null>({
+    queryKey: ["announcements", "latest"],
+    queryFn: () => apiFetch("/api/announcements/latest"),
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
+  });
+  const [dismissedAnnId, setDismissedAnnId] = useState<number | null>(() => {
+    const v = localStorage.getItem("fiesta_dismissed_ann");
+    return v ? Number(v) : null;
   });
 
   const { data: weeklyLeaders = [] } = useQuery<LeaderboardEntry[]>({
@@ -264,12 +284,19 @@ export function PollPage() {
           <span className="font-display-upper font-extrabold text-xl tracking-tight">
             FIESTA<span className="text-lime">.</span>
           </span>
-          <Link
-            to="/admin"
-            className="text-sm font-medium text-cream/85 hover:text-cream underline underline-offset-4 min-h-[44px] inline-flex items-center"
-          >
-            Admin
-          </Link>
+          <div className="flex items-center gap-3">
+            <NotifyBell
+              employees={employees}
+              selectedEmpId={selectedEmpId}
+              onSelectEmpId={handleSelectEmployee}
+            />
+            <Link
+              to="/admin"
+              className="text-sm font-medium text-cream/85 hover:text-cream underline underline-offset-4 min-h-[44px] inline-flex items-center"
+            >
+              Admin
+            </Link>
+          </div>
         </header>
 
         <Ticker
@@ -285,11 +312,44 @@ export function PollPage() {
         />
 
         <FunFridayBoard
-          funFriday={nextFunFriday}
+          funFriday={funFriday ?? null}
           allEmployees={employees}
-          isLoading={ffHistoryLoading}
           onOpenDetails={() => {}}
         />
+
+        {latestAnnouncement && latestAnnouncement.id !== dismissedAnnId && (
+          <div className="max-w-[430px] mx-auto px-4 pt-2">
+            <div className="bg-lime text-ink rounded-2xl px-4 py-3 flex items-start justify-between gap-3 border-2 border-ink shadow-[4px_4px_0_#0E0E10]">
+              <div className="min-w-0">
+                <p className="font-display-upper font-extrabold text-xs leading-tight">
+                  {latestAnnouncement.title.toUpperCase()}
+                </p>
+                <p className="text-xs font-medium mt-0.5 leading-snug">
+                  {latestAnnouncement.body}
+                </p>
+              </div>
+              <div className="flex flex-col items-end shrink-0">
+                <span className="text-[11px] font-bold opacity-75">
+                  {new Date(latestAnnouncement.created_at).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissedAnnId(latestAnnouncement.id);
+                    localStorage.setItem("fiesta_dismissed_ann", String(latestAnnouncement.id));
+                  }}
+                  aria-label="Dismiss announcement"
+                  className="text-xs font-bold underline min-h-[44px] px-1 inline-flex items-center"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {!pollLoading && (!poll || isClosed) ? (
           <main className="max-w-[1100px] mx-auto px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+24px)]">
