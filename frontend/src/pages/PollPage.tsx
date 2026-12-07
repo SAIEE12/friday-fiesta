@@ -71,9 +71,9 @@ import { StickerBadge } from "../components/ui/StickerBadge";
 import { FoodMark } from "../components/ui/FoodMark";
 import { CountUp } from "../components/ui/CountUp";
 import { PillButton } from "../components/ui/PillButton";
+import { NamePicker } from "../components/ui/NamePicker";
 
 const STORAGE_NAME_KEY = "fiesta_selected_employee_id";
-const STORAGE_CHOICE_KEY = "fiesta_selected_choice";
 const STORAGE_LOCKED_POLL_KEY = "fiesta_locked_poll_id";
 
 function formatCountdown(closesAtIso: string): { text: string; expired: boolean } {
@@ -101,9 +101,7 @@ export function PollPage() {
   const [selectedEmpId, setSelectedEmpId] = useState<string>(
     () => localStorage.getItem(STORAGE_NAME_KEY) || ""
   );
-  const [selectedChoice, setSelectedChoice] = useState<Choice>(
-    () => (localStorage.getItem(STORAGE_CHOICE_KEY) as Choice) || "veg"
-  );
+  const [selectedChoice, setSelectedChoice] = useState<Choice | null>(null);
   const [countdown, setCountdown] = useState({ text: "--:--:--", expired: false });
   const [burstKey, setBurstKey] = useState(0);
   const [showPastFF, setShowPastFF] = useState(false);
@@ -117,8 +115,22 @@ export function PollPage() {
   const { data: poll, isLoading: pollLoading } = useQuery<PollPublic | null>({
     queryKey: ["poll", "current"],
     queryFn: () => apiFetch("/api/poll/current"),
-    refetchInterval: 10000,
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   });
+
+  const { data: myVoteData } = useQuery<{ choice: Choice | null }>({
+    queryKey: ["poll", poll?.id, "my-vote", selectedEmpId],
+    queryFn: () => apiFetch(`/api/poll/${poll!.id}/my-vote?employee_id=${selectedEmpId}`),
+    enabled: Boolean(poll?.id && selectedEmpId),
+    refetchOnWindowFocus: true,
+  });
+
+  useEffect(() => {
+    if (myVoteData !== undefined) {
+      setSelectedChoice(myVoteData.choice);
+    }
+  }, [myVoteData, poll?.id]);
 
   const { data: employees = [] } = useQuery<EmployeePublic[]>({
     queryKey: ["employees", "public"],
@@ -194,7 +206,6 @@ export function PollPage() {
 
   const handleSelectChoice = (choice: Choice) => {
     setSelectedChoice(choice);
-    localStorage.setItem(STORAGE_CHOICE_KEY, choice);
   };
 
   const voteMutation = useMutation({
@@ -224,6 +235,7 @@ export function PollPage() {
   const buttonLabel = useMemo(() => {
     if (isClosed) return "POLL CLOSED";
     if (isLocked) return "LOCKED IN ✓";
+    if (!selectedChoice) return "PICK ONE FIRST";
     if (selectedChoice === "veg") return "LOCK IN MY VEG →";
     if (selectedChoice === "non_veg") return "LOCK IN MY NON-VEG →";
     return "LOCK IN NOT COMING →";
@@ -235,6 +247,7 @@ export function PollPage() {
       setTimeout(() => setToast(null), 2200);
       return;
     }
+    if (!selectedChoice) return;
     voteMutation.mutate({
       employee_id: Number(selectedEmpId),
       choice: selectedChoice,
@@ -665,27 +678,16 @@ export function PollPage() {
                 </Tile>
               </div>
 
-              {/* Name dropdown */}
+              {/* Name picker */}
               <div className="pt-1">
-                <label
-                  htmlFor="engineer-select"
-                  className="block font-display-upper font-semibold text-[11px] tracking-wider text-cream/80 mb-2"
-                >
+                <span className="block font-display-upper font-semibold text-[11px] tracking-wider text-cream/80 mb-2">
                   YOUR NAME
-                </label>
-                <select
-                  id="engineer-select"
+                </span>
+                <NamePicker
+                  employees={employees}
                   value={selectedEmpId}
-                  onChange={(e) => handleSelectEmployee(e.target.value)}
-                  className="w-full bg-ink text-cream border-2 border-cream rounded-full px-5 py-3.5 min-h-[48px] font-medium text-base appearance-none cursor-pointer"
-                >
-                  <option value="">Select your name...</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={handleSelectEmployee}
+                />
               </div>
 
               {/* Submit button + micro confetti burst */}
@@ -708,7 +710,7 @@ export function PollPage() {
 
                 <PillButton
                   fullWidth
-                  disabled={isClosed || isLocked || voteMutation.isPending}
+                  disabled={isClosed || isLocked || !selectedChoice || voteMutation.isPending}
                   onClick={handleSubmit}
                 >
                   {voteMutation.isPending ? "SAVING..." : buttonLabel}
