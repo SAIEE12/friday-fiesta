@@ -170,5 +170,7 @@ class NotificationLog(Base):
     audience: Mapped[str] = mapped_column(String(40), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     created_by: Mapped[str] = mapped_column(String(40), nullable=False, default="admin")
+    important: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    ack_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
