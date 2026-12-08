@@ -379,3 +379,78 @@ def test_push_subscribe_validation_and_latest_announcement():
     latest = client.get("/api/announcements/latest").json()
     assert latest is not None
     assert latest["title"] == "Snacks are ready"
+
+
+def test_all_admin_routes_require_auth():
+    anon_client = TestClient(app)
+    routes = [
+        ("GET", "/api/admin/me"),
+        ("GET", "/api/admin/employees"),
+        ("POST", "/api/admin/employees"),
+        ("GET", "/api/admin/polls"),
+        ("POST", "/api/admin/poll"),
+        ("GET", "/api/admin/funfriday"),
+        ("GET", "/api/admin/settings"),
+        ("PUT", "/api/admin/settings"),
+        ("GET", "/api/admin/qr"),
+        ("GET", "/api/admin/notifications"),
+        ("GET", "/api/admin/game/settings"),
+        ("POST", "/api/admin/game/reset"),
+        ("GET", "/api/admin/game/scores"),
+        ("GET", "/api/admin/game/champions"),
+        ("POST", "/api/admin/notify"),
+        ("GET", "/api/admin/notify/history"),
+        ("GET", "/api/admin/notify/stats"),
+    ]
+    for method, path in routes:
+        res = anon_client.request(method, path)
+        assert res.status_code == 401, f"{method} {path} returned {res.status_code}"
+
+
+def test_scheduler_idempotency_and_year_end_last_friday():
+    from app.services import create_weekly_poll_if_needed
+
+    assert get_last_friday_of_month(2026, 12) == date(2026, 12, 25)
+    assert get_last_friday_of_month(2027, 1) == date(2027, 1, 29)
+
+    db = TestingSessionLocal()
+    p1 = create_weekly_poll_if_needed(db, created_by="auto")
+    p2 = create_weekly_poll_if_needed(db, created_by="auto")
+    assert p1.id == p2.id
+    assert db.query(Poll).count() == 1
+    db.close()
+
+
+def test_push_audience_resolution():
+    from app.models import PushSubscription, Vote
+    from app.push import resolve_audience_subscriptions
+
+    db = TestingSessionLocal()
+    e1 = Employee(name="Veg Eng", role="engineer", is_active=True)
+    e2 = Employee(name="NonVeg Eng", role="engineer", is_active=True)
+    e3 = Employee(name="NoVote Eng", role="engineer", is_active=True)
+    db.add_all([e1, e2, e3])
+    db.commit()
+
+    poll = Poll(
+        poll_date=date(2026, 12, 11),
+        closes_at=datetime.now(timezone.utc) + timedelta(hours=2),
+        status="open",
+        created_by="admin",
+    )
+    db.add(poll)
+    db.commit()
+
+    db.add(Vote(poll_id=poll.id, employee_id=e1.id, choice="veg"))
+    db.add(Vote(poll_id=poll.id, employee_id=e2.id, choice="non_veg"))
+    db.add(PushSubscription(employee_id=e1.id, endpoint="https://fcm.googleapis.com/1", p256dh="k", auth="a", is_active=True))
+    db.add(PushSubscription(employee_id=e2.id, endpoint="https://fcm.googleapis.com/2", p256dh="k", auth="a", is_active=True))
+    db.add(PushSubscription(employee_id=e3.id, endpoint="https://fcm.googleapis.com/3", p256dh="k", auth="a", is_active=True))
+    db.commit()
+
+    assert len(resolve_audience_subscriptions(db, "everyone")) == 3
+    assert len(resolve_audience_subscriptions(db, "voted")) == 2
+    assert len(resolve_audience_subscriptions(db, "voted_veg")) == 1
+    assert len(resolve_audience_subscriptions(db, "voted_non_veg")) == 1
+    assert len(resolve_audience_subscriptions(db, "not_voted")) == 1
+    db.close()
