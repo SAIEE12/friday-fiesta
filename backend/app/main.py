@@ -191,9 +191,11 @@ def get_og_image(db: Session = Depends(get_db)):
 
 @app.get("/api/og", response_class=HTMLResponse)
 def get_og_html(db: Session = Depends(get_db)):
+    import html as html_lib
+
     cfg = get_settings_dict(db)
-    app_url = cfg.get("public_app_url", settings.PUBLIC_APP_URL).rstrip("/")
-    close_time = cfg.get("poll_close_time", "13:00")
+    app_url = html_lib.escape(cfg.get("public_app_url", settings.PUBLIC_APP_URL).rstrip("/"))
+    close_time = html_lib.escape(cfg.get("poll_close_time", "13:00"))
     html = f"""<!doctype html>
 <html lang="en">
 <head>
