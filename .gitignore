@@ -3,6 +3,9 @@
 .frontend.log
 .fiesta.pids
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -19,6 +22,9 @@ node_modules/
 !.env.example
 /data/
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
 uploads/
@@ -29,3 +35,16 @@ node_modules/
 __pycache__/
 .venv/
 dist/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal-wal
+*.db
+*.db-wal
+*.db-shm
+*.db-journal-shm
+*.db
+*.db-wal
+*.db-shm
+*.db-journal-journal
+backend/data/
