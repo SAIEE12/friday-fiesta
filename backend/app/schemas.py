@@ -78,11 +78,14 @@ class PollPublicResponse(BaseModel):
 class PollCreateRequest(BaseModel):
     poll_date: date | None = None
     closes_at: datetime | None = None
+    ignored_employee_ids: list[int] = Field(default_factory=list)
 
 
 class PollUpdateRequest(BaseModel):
+    poll_date: date | None = None
     closes_at: datetime | None = None
     status: Literal["open", "closed"] | None = None
+    ignored_employee_ids: list[int] | None = None
 
 
 class VoteDetail(BaseModel):

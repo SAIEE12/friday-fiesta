@@ -40,6 +40,7 @@ class Poll(Base):
     poll_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     closes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")  # open | closed
+    ignored_employee_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     created_by: Mapped[str] = mapped_column(String(20), nullable=False, default="admin")  # auto | admin
 

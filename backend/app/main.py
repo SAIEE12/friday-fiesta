@@ -123,13 +123,25 @@ app.add_middleware(
 app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 
+def _get_ignored_ids(poll: Poll) -> set[int]:
+    import json
+
+    try:
+        return set(int(x) for x in json.loads(poll.ignored_employee_ids or "[]"))
+    except Exception:
+        return set()
+
+
 def _compute_poll_counts(db: Session, poll: Poll) -> PollCounts:
-    active_count = db.query(Employee).filter(Employee.is_active == True, Employee.role == "engineer").count()  # noqa: E712
+    ignored = _get_ignored_ids(poll)
+    active_emps = db.query(Employee).filter(Employee.is_active == True).all()  # noqa: E712
+    eligible_ids = {e.id for e in active_emps if e.id not in ignored}
     votes = db.query(Vote).filter(Vote.poll_id == poll.id).all()
-    veg = sum(1 for v in votes if v.choice == "veg")
-    non_veg = sum(1 for v in votes if v.choice == "non_veg")
-    not_coming = sum(1 for v in votes if v.choice == "not_coming")
-    not_voted = max(0, active_count - len(votes))
+    veg = sum(1 for v in votes if v.choice == "veg" and v.employee_id not in ignored)
+    non_veg = sum(1 for v in votes if v.choice == "non_veg" and v.employee_id not in ignored)
+    not_coming = sum(1 for v in votes if v.choice == "not_coming" and v.employee_id not in ignored)
+    voted_eligible = {v.employee_id for v in votes if v.employee_id in eligible_ids}
+    not_voted = max(0, len(eligible_ids) - len(voted_eligible))
     return PollCounts(veg=veg, non_veg=non_veg, not_coming=not_coming, not_voted=not_voted)
 
 
@@ -831,7 +843,6 @@ def admin_login(
     is_https = (
         request.url.scheme == "https"
         or request.headers.get("x-forwarded-proto") == "https"
-        or settings.PUBLIC_APP_URL.startswith("https://")
     )
     response.set_cookie(
         key=COOKIE_NAME,
@@ -989,10 +1000,18 @@ def admin_create_poll(
             detail=f"POLL_EXISTS:{existing.id}",
         )
 
+    import json
+
     cfg = get_settings_dict(db)
     close_t = parse_hhmm(cfg.get("poll_close_time", "13:00"))
     closes_at = payload.closes_at or datetime.combine(poll_date, close_t, tzinfo=IST).astimezone(timezone.utc)
-    poll = Poll(poll_date=poll_date, closes_at=closes_at, status="open", created_by="admin")
+    poll = Poll(
+        poll_date=poll_date,
+        closes_at=closes_at,
+        status="open",
+        created_by="admin",
+        ignored_employee_ids=json.dumps(payload.ignored_employee_ids),
+    )
     db.add(poll)
     db.commit()
     db.refresh(poll)
@@ -1041,13 +1060,19 @@ def admin_update_poll(
     db: Session = Depends(get_db),
     _: dict = Depends(require_admin),
 ):
+    import json
+
     poll = db.query(Poll).filter(Poll.id == poll_id).first()
     if not poll:
         raise HTTPException(status_code=404, detail="Poll not found")
+    if payload.poll_date is not None:
+        poll.poll_date = payload.poll_date
     if payload.closes_at is not None:
         poll.closes_at = payload.closes_at
     if payload.status is not None:
         poll.status = payload.status
+    if payload.ignored_employee_ids is not None:
+        poll.ignored_employee_ids = json.dumps(payload.ignored_employee_ids)
     db.commit()
     db.refresh(poll)
     return PollPublicResponse(
@@ -1057,6 +1082,20 @@ def admin_update_poll(
         status=poll.status,
         counts=_compute_poll_counts(db, poll),
     )
+
+
+@app.delete("/api/admin/poll/{poll_id}")
+def admin_delete_poll(
+    poll_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin),
+):
+    poll = db.query(Poll).filter(Poll.id == poll_id).first()
+    if not poll:
+        raise HTTPException(status_code=404, detail="Poll not found")
+    db.delete(poll)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/admin/poll/{poll_id}/details", response_model=PollDetailsResponse)
@@ -1070,8 +1109,9 @@ def admin_poll_details(
         raise HTTPException(status_code=404, detail="Poll not found")
     votes = db.query(Vote).filter(Vote.poll_id == poll.id).order_by(Vote.updated_at.desc()).all()
     voted_ids = {v.employee_id for v in votes}
-    active_emps = db.query(Employee).filter(Employee.is_active == True, Employee.role == "engineer").order_by(Employee.name.asc()).all()  # noqa: E712
-    non_voters = [e for e in active_emps if e.id not in voted_ids]
+    ignored = _get_ignored_ids(poll)
+    active_emps = db.query(Employee).filter(Employee.is_active == True).order_by(Employee.name.asc()).all()  # noqa: E712
+    non_voters = [e for e in active_emps if e.id not in voted_ids and e.id not in ignored]
 
     return PollDetailsResponse(
         id=poll.id,
@@ -1146,7 +1186,6 @@ def admin_export_poll_csv(
 
 @app.get("/api/admin/funfriday", response_model=list[FunFridayOut])
 def admin_list_fun_fridays(db: Session = Depends(get_db), _: dict = Depends(require_admin)):
-    ensure_auto_fun_friday(db)
     rows = db.query(FunFriday).order_by(FunFriday.event_date.desc()).all()
     return [_ff_to_out(r) for r in rows]
 
@@ -1226,6 +1265,36 @@ def admin_announce_fun_friday(
     db.commit()
     db.refresh(ff)
     return _ff_to_out(ff)
+
+
+@app.post("/api/admin/funfriday/{ff_id}/cancel", response_model=FunFridayOut)
+def admin_cancel_fun_friday(
+    ff_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin),
+):
+    ff = db.query(FunFriday).filter(FunFriday.id == ff_id).first()
+    if not ff:
+        raise HTTPException(status_code=404, detail="Fun Friday not found")
+    ff.is_cancelled = True
+    ff.announced = False
+    db.commit()
+    db.refresh(ff)
+    return _ff_to_out(ff)
+
+
+@app.delete("/api/admin/funfriday/{ff_id}")
+def admin_delete_fun_friday(
+    ff_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin),
+):
+    ff = db.query(FunFriday).filter(FunFriday.id == ff_id).first()
+    if not ff:
+        raise HTTPException(status_code=404, detail="Fun Friday not found")
+    db.delete(ff)
+    db.commit()
+    return {"ok": True}
 
 
 # ─── ADMIN SETTINGS, QR & NOTIFICATIONS ────────────────────────────────────────
