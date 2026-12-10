@@ -12,6 +12,11 @@ import {
   PollPublic,
 } from "../lib/api";
 import { Tile } from "../components/ui/Tile";
+import { DatePicker } from "../components/ui/DatePicker";
+import { TimePicker } from "../components/ui/TimePicker";
+import { DateTimePicker } from "../components/ui/DateTimePicker";
+import { AdminDashboardHome } from "../components/AdminDashboardHome";
+import { getLastFridayOfMonth, getNextFridayIST, getTodayIST, parseDateParts } from "../lib/dateTime";
 import { StickerBadge } from "../components/ui/StickerBadge";
 import { PillButton } from "../components/ui/PillButton";
 import { FoodMark } from "../components/ui/FoodMark";
@@ -87,7 +92,7 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const { data: gameSettings } = useQuery<Record<string, string>>({
     queryKey: ["admin", "game", "settings"],
     queryFn: () => apiFetch("/api/admin/game/settings"),
-    enabled: tab === "game",
+    enabled: tab === "game" || tab === "dashboard",
   });
 
   const { data: gameScores = [] } = useQuery<
@@ -321,6 +326,12 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const [pollRepeat, setPollRepeat] = useState<"once" | "weekly" | "custom">("once");
   const [customRepeatDay, setCustomRepeatDay] = useState("thursday");
   const [customRepeatTime, setCustomRepeatTime] = useState("09:00");
+  const [ignoredEmpIds, setIgnoredEmpIds] = useState<number[]>([]);
+  const [ignoreListOpen, setIgnoreListOpen] = useState(false);
+  const [deletePollTarget, setDeletePollTarget] = useState<{ id: number; poll_date: string } | null>(null);
+  const [deleteFfTarget, setDeleteFfTarget] = useState<{ id: number; event_date: string } | null>(null);
+  const [editingPollId, setEditingPollId] = useState<number | null>(null);
+  const [editPollDate, setEditPollDate] = useState("");
 
   const createPoll = useMutation({
     mutationFn: async () => {
@@ -343,6 +354,7 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
         body: JSON.stringify({
           ...(pollDateInput ? { poll_date: pollDateInput } : {}),
           ...(pollCloseInput ? { closes_at: new Date(pollCloseInput).toISOString() } : {}),
+          ignored_employee_ids: ignoredEmpIds,
         }),
       });
     },
@@ -487,285 +499,63 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
 
         {/* TAB: DASHBOARD */}
         {tab === "dashboard" && (
-          <div className="space-y-4">
-            {/* 4 Count Tiles */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <Tile className="bg-lime text-ink">
-                <div className="flex items-center gap-2">
-                  <FoodMark type="veg" size={18} />
-                  <span className="font-display-upper font-extrabold text-xs">VEG</span>
-                </div>
-                <CountUp
-                  value={currentPoll?.counts.veg ?? 0}
-                  className="font-display-upper font-extrabold text-[54px] md:text-[72px] leading-none mt-3 block"
-                />
-              </Tile>
-
-              <Tile className="bg-coral text-ink">
-                <div className="flex items-center gap-2">
-                  <FoodMark type="non_veg" size={18} />
-                  <span className="font-display-upper font-extrabold text-xs">NON-VEG</span>
-                </div>
-                <CountUp
-                  value={currentPoll?.counts.non_veg ?? 0}
-                  className="font-display-upper font-extrabold text-[54px] md:text-[72px] leading-none mt-3 block"
-                />
-              </Tile>
-
-              <Tile className="bg-cream text-ink">
-                <span className="font-display-upper font-extrabold text-xs">NOT COMING</span>
-                <CountUp
-                  value={currentPoll?.counts.not_coming ?? 0}
-                  className="font-display-upper font-extrabold text-[54px] md:text-[72px] leading-none mt-3 block"
-                />
-              </Tile>
-
-              <Tile className="bg-card text-cream">
-                <span className="font-display-upper font-extrabold text-xs text-cream/80">
-                  NOT VOTED
-                </span>
-                <CountUp
-                  value={currentPoll?.counts.not_voted ?? 0}
-                  className="font-display-upper font-extrabold text-[54px] md:text-[72px] leading-none mt-3 block"
-                />
-              </Tile>
-            </div>
-
-            {/* Bento Grid: Share & QR + Fun Friday + Reminders */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <Tile className="bg-cream text-ink text-center">
-                  <h2 className="font-display-upper font-extrabold text-base mb-3">SHARE &amp; QR</h2>
-                  {isLocalhostUrl && (
-                    <div className="bg-coral text-ink text-xs font-bold rounded-2xl p-2.5 mb-3 text-left">
-                      Set the public URL to this machine&apos;s network address, or phones can&apos;t open the QR code.
-                    </div>
-                  )}
-                  <img
-                    src="/api/admin/qr"
-                    alt="Poll QR Code"
-                    className="w-36 h-36 mx-auto rounded-xl mb-3"
-                  />
-                  <PillButton fullWidth onClick={() => setShareOpen(true)} className="text-xs py-2.5">
-                    WHATSAPP GROUP
-                  </PillButton>
-                </Tile>
-
-                <Tile className="bg-blue text-cream">
-                  <h2 className="font-display-upper font-extrabold text-base">FUN FRIDAY</h2>
-                  <p className="text-xs text-cream/85 mt-1 mb-3">
-                    {rollingNames
-                      ? `Rolling: ${rollingNames.join(" & ")}`
-                      : latestFF?.conductors.length
-                      ? `Hosts: ${latestFF.conductors.map((c) => c.name).join(" & ")}`
-                      : "Auto: last Friday. Festival? Set any date."}
-                  </p>
-                  {latestFF && (
-                    <PillButton
-                      fullWidth
-                      onClick={() => randomPickMutation.mutate(latestFF.id)}
-                      className="text-xs py-2.5"
-                    >
-                      RANDOM PICK 2
-                    </PillButton>
-                  )}
-                </Tile>
-
-                {/* Reminders Tile */}
-                <Tile className="bg-card text-cream">
-                  <h2 className="font-display-upper font-extrabold text-xs text-lime">
-                    REMINDERS ({pollDetails?.non_voters.length ?? 0} LEFT)
-                  </h2>
-                  <p className="text-xs text-cream/70 mt-1">
-                    Reminder time: {adminSettings?.reminder_time || "12:00"}
-                  </p>
-                  {pollDetails && pollDetails.non_voters.length > 0 && (
-                    <a
-                      href={`https://wa.me/?text=${encodeURIComponent(
-                        `Reminder to vote for Friday Snacks: ${pollDetails.non_voters
-                          .map((e) => e.name)
-                          .join(", ")} — ${appUrl}`
-                      )}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-block text-xs font-bold text-lime underline mt-2"
-                    >
-                      Remind all on WhatsApp →
-                    </a>
-                  )}
-                </Tile>
-            </div>
-
-            {/* Snacks Ready Broadcast + Game Switch */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Tile className="bg-lime text-ink space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display-upper font-extrabold text-lg">SNACKS READY</h2>
-                  <span className="text-xs font-bold">
-                    {notifyStats?.active_phones ?? 0} phones
-                  </span>
-                </div>
-                <p className="text-xs font-medium opacity-80">
-                  Collect your snacks from the cafeteria.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    aria-label="Snacks ready audience"
-                    value={snacksAudience}
-                    onChange={(e) => setSnacksAudience(e.target.value)}
-                    className="bg-ink text-cream text-xs font-bold rounded-full px-3 py-2"
-                  >
-                    <option value="voted">Voted (Veg + Non-veg)</option>
-                    <option value="everyone">Everyone</option>
-                    <option value="voted_veg">Veg voters</option>
-                    <option value="voted_non_veg">Non-veg voters</option>
-                  </select>
-                  <PillButton
-                    variant="dark"
-                    disabled={sendNotify.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Send "Snacks are ready" to ${snacksAudience} (${notifyStats?.active_phones ?? 0} active phones)?`
-                        )
-                      ) {
-                        sendNotify.mutate({ kind: "snacks_ready", audience: snacksAudience });
-                      }
-                    }}
-                    className="text-xs py-2"
-                  >
-                    SEND NOW →
-                  </PillButton>
-                </div>
-              </Tile>
-
-              <Tile className="bg-card text-cream flex items-center justify-between gap-3">
-                <div>
-                  <p className="font-display-upper font-extrabold text-sm text-lime">
-                    SNACK CATCH GAME
-                  </p>
-                  <p className="text-xs text-cream/70 mt-1">
-                    {weeklyLeaders[0]
-                      ? `Champ: ${weeklyLeaders[0].employee_name} (${weeklyLeaders[0].best_score} pts)`
-                      : "No scores this week"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const next =
-                      (gameSettings?.enable_snack_catch ?? "true") === "true" ? "false" : "true";
-                    await apiFetch("/api/admin/game/settings", {
-                      method: "PUT",
-                      body: JSON.stringify({ enable_snack_catch: next }),
-                    });
-                    queryClient.invalidateQueries({ queryKey: ["admin", "game", "settings"] });
-                    queryClient.invalidateQueries({ queryKey: ["game", "config"] });
-                    notify(`Snack Catch ${next === "true" ? "enabled" : "disabled"}`);
-                  }}
-                  className={`px-4 py-2 rounded-full text-xs font-bold min-h-[44px] ${
-                    (gameSettings?.enable_snack_catch ?? "true") === "true"
-                      ? "bg-lime text-ink"
-                      : "bg-ink text-cream/70 border border-cream/20"
-                  }`}
-                >
-                  {(gameSettings?.enable_snack_catch ?? "true") === "true" ? "ON" : "OFF"}
-                </button>
-              </Tile>
-            </div>
-
-            {/* Who Voted What (Admin Override) */}
-            <Tile className="bg-card text-cream">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <h2 className="font-display-upper font-extrabold text-lg">WHO VOTED WHAT</h2>
-                <div className="flex items-center gap-2">
-                  <PillButton onClick={handleCopyCaterer} className="text-xs px-4 py-2 min-h-[40px]">
-                    COPY FOR CATERER
-                  </PillButton>
-                  {currentPoll && (
-                    <a
-                      href={`/api/admin/poll/${currentPoll.id}/export`}
-                      className="text-xs font-bold text-lime underline underline-offset-4 px-2 py-2"
-                    >
-                      CSV
-                    </a>
-                  )}
-                </div>
-              </div>
-              <div className="max-h-[320px] overflow-y-auto overflow-x-auto pr-1">
-                <table className="w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-card z-10">
-                    <tr className="text-xs uppercase text-cream/60 border-b border-cream/10">
-                      <th className="py-2 pr-4">Name</th>
-                      <th className="py-2 pr-4">Choice</th>
-                      <th className="py-2 pr-4">Time</th>
-                      <th className="py-2 text-right">Edit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pollDetails?.votes.map((v) => (
-                      <tr key={v.employee_id} className="border-b border-cream/5">
-                        <td className="py-2.5 pr-4 font-medium">{v.employee_name}</td>
-                        <td className="py-2.5 pr-4">
-                          <span className="inline-flex items-center gap-2">
-                            {v.choice !== "not_coming" && (
-                              <FoodMark type={v.choice as "veg" | "non_veg"} size={16} />
-                            )}
-                            <span>
-                              {v.choice === "veg"
-                                ? "Veg"
-                                : v.choice === "non_veg"
-                                ? "Non-veg"
-                                : "Not coming"}
-                            </span>
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-4 text-cream/70">
-                          {new Date(v.updated_at).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <select
-                            aria-label={`Change vote for ${v.employee_name}`}
-                            value={v.choice}
-                            onChange={(e) =>
-                              overrideVote.mutate({
-                                poll_id: currentPoll!.id,
-                                employee_id: v.employee_id,
-                                choice: e.target.value as Choice,
-                              })
-                            }
-                            className="bg-ink text-lime text-xs font-bold rounded-full px-3 py-1.5 border border-lime/40 cursor-pointer"
-                          >
-                            <option value="veg">Veg</option>
-                            <option value="non_veg">Non-veg</option>
-                            <option value="not_coming">Not coming</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Tile>
-
-            {notifications.length > 0 && (
-              <Tile className="bg-card text-cream">
-                <h2 className="font-display-upper font-extrabold text-xs text-cream/70 mb-2">
-                  RECENT NOTIFICATIONS
-                </h2>
-                <div className="space-y-1.5 text-xs">
-                  {notifications.slice(0, 4).map((n) => (
-                    <div key={n.id} className="bg-ink rounded-xl px-3 py-2">
-                      <span className="text-lime font-bold uppercase mr-2">{n.type}</span>
-                      <span>{n.message}</span>
-                    </div>
-                  ))}
-                </div>
-              </Tile>
-            )}
-          </div>
+          <AdminDashboardHome
+            poll={currentPoll ?? null}
+            counts={
+              pollDetails?.counts
+                ? { ...pollDetails.counts, total_engineers: employees.length }
+                : undefined
+            }
+            votes={
+              pollDetails?.votes?.map((v) => ({
+                employee_id: v.employee_id,
+                employee_name: v.employee_name,
+                choice: v.choice as "veg" | "non_veg" | "not_coming" | "not_voted",
+              })) ?? []
+            }
+            pollError={false}
+            employees={employees}
+            funFridays={funFridays}
+            settings={adminSettings ?? {}}
+            notifyStats={
+              notifyStats ? { active_subscriptions: notifyStats.active_phones } : undefined
+            }
+            lastUpdatedAt={new Date().toLocaleTimeString("en-IN", {
+              hour: "numeric",
+              minute: "2-digit",
+            })}
+            onNavigateTab={setTab}
+            onOpenShare={() => setShareOpen(true)}
+            onClosePoll={(id) => togglePollStatus.mutate({ id, status: "closed" })}
+            onAdminVote={async (employeeId, choice) => {
+              if (!currentPoll) return;
+              await apiFetch("/api/admin/vote", {
+                method: "POST",
+                body: JSON.stringify({
+                  poll_id: currentPoll.id,
+                  employee_id: employeeId,
+                  choice,
+                }),
+              });
+              queryClient.invalidateQueries({ queryKey: ["admin", "poll-details"] });
+              queryClient.invalidateQueries({ queryKey: ["poll"] });
+              notify("Vote updated");
+            }}
+            onSendSnacksReady={async (audience) => {
+              await apiFetch("/api/admin/notify", {
+                method: "POST",
+                body: JSON.stringify({ kind: "snacks_ready", audience }),
+              });
+              notify("Snacks ready notification sent");
+            }}
+            onCopyText={(text, label) => {
+              navigator.clipboard?.writeText(text).catch(() => {});
+              notify(label);
+            }}
+            onExportCsv={() => {
+              window.open("/api/admin/poll/export-csv", "_blank");
+            }}
+          />
         )}
 
         {/* TAB: POLL (2-column on desktop) */}
@@ -823,28 +613,58 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-cream/70 mb-1">
-                      Poll Date
-                    </label>
-                    <input
-                      type="date"
-                      value={pollDateInput}
-                      onChange={(e) => setPollDateInput(e.target.value)}
-                      className="w-full bg-ink text-cream border border-cream/30 rounded-full px-4 py-2.5 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-cream/70 mb-1">
-                      End Date &amp; Time (Optional)
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={pollCloseInput}
-                      onChange={(e) => setPollCloseInput(e.target.value)}
-                      className="w-full bg-ink text-cream border border-cream/30 rounded-full px-4 py-2.5 text-sm"
-                    />
-                  </div>
+                  <DatePicker
+                    label="Poll Date"
+                    value={pollDateInput}
+                    onChange={setPollDateInput}
+                    min={getTodayIST()}
+                  />
+                  <DateTimePicker
+                    label="End Date & Time (Optional)"
+                    value={pollCloseInput}
+                    onChange={setPollCloseInput}
+                    min={pollDateInput || getTodayIST()}
+                  />
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setIgnoreListOpen((o) => !o)}
+                    className="flex items-center justify-between w-full text-xs font-bold uppercase text-cream/70 mb-1.5 py-1 hover:text-cream"
+                  >
+                    <span>
+                      Ignore List (exclude from count)
+                      {ignoredEmpIds.length > 0 ? ` (${ignoredEmpIds.length})` : ""}
+                    </span>
+                    <span className="text-[11px]">{ignoreListOpen ? "▲" : "▼"}</span>
+                  </button>
+                  {ignoreListOpen && (
+                    <div className="flex flex-wrap gap-1.5 max-h-[110px] overflow-y-auto p-1">
+                      {employees.map((emp) => {
+                        const ignored = ignoredEmpIds.includes(emp.id);
+                        return (
+                          <button
+                            key={emp.id}
+                            type="button"
+                            onClick={() =>
+                              setIgnoredEmpIds((prev) =>
+                                prev.includes(emp.id)
+                                  ? prev.filter((id) => id !== emp.id)
+                                  : [...prev, emp.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                              ignored
+                                ? "bg-coral text-ink"
+                                : "bg-ink text-cream/75 border border-cream/15"
+                            }`}
+                          >
+                            {emp.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold uppercase text-cream/70 mb-1.5">
@@ -892,11 +712,10 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                           </option>
                         ))}
                       </select>
-                      <input
-                        type="time"
+                      <TimePicker
                         value={customRepeatTime}
-                        onChange={(e) => setCustomRepeatTime(e.target.value)}
-                        className="bg-ink text-cream border border-cream/30 rounded-full px-4 py-2 text-sm"
+                        onChange={setCustomRepeatTime}
+                        presets={["09:00", "12:00", "13:00"]}
                       />
                     </div>
                   )}
@@ -935,12 +754,48 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                       className="bg-ink rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
-                        <span className="text-lime font-bold mr-2">{p.poll_date}</span>
-                        <span className="text-xs uppercase px-2 py-0.5 rounded-full bg-card text-cream/80">
-                          {p.status}
-                        </span>
+                        {editingPollId === p.id ? (
+                          <div className="inline-flex items-center gap-2">
+                            <div className="w-52">
+                              <DatePicker
+                                value={editPollDate}
+                                onChange={setEditPollDate}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiFetch(`/api/admin/poll/${p.id}`, {
+                                  method: "PATCH",
+                                  body: JSON.stringify({ poll_date: editPollDate }),
+                                });
+                                setEditingPollId(null);
+                                queryClient.invalidateQueries({ queryKey: ["admin", "polls"] });
+                                queryClient.invalidateQueries({ queryKey: ["poll"] });
+                                notify("Poll updated");
+                              }}
+                              className="text-xs font-bold text-lime"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPollId(null)}
+                              className="text-xs text-cream/60"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="text-lime font-bold mr-2">{p.poll_date}</span>
+                            <span className="text-xs uppercase px-2 py-0.5 rounded-full bg-card text-cream/80">
+                              {p.status}
+                            </span>
+                          </>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2">
                         <span className="text-xs text-cream/75">
                           Veg: {p.counts.veg} · Non-veg: {p.counts.non_veg} · Skip:{" "}
                           {p.counts.not_coming}
@@ -960,6 +815,25 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                           }`}
                         >
                           {p.status === "open" ? "Close" : "Reopen"}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Edit poll ${p.poll_date}`}
+                          onClick={() => {
+                            setEditingPollId(p.id);
+                            setEditPollDate(p.poll_date);
+                          }}
+                          className="p-1.5 text-lime hover:bg-card rounded-full"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete poll ${p.poll_date}`}
+                          onClick={() => setDeletePollTarget({ id: p.id, poll_date: p.poll_date })}
+                          className="p-1.5 text-coral hover:bg-card rounded-full"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -1170,17 +1044,35 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
             <Tile className="bg-blue text-cream space-y-3 max-w-2xl">
               <h2 className="font-display-upper font-extrabold text-xl">MANAGE FUN FRIDAY</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="date"
+                <DatePicker
+                  label="Date"
+                  surface="blue"
+                  showAutoFunFriday
                   value={ffDate || latestFF?.event_date || ""}
-                  onChange={(e) => setFfDate(e.target.value)}
-                  className="bg-ink text-cream rounded-full px-4 py-2.5 text-sm"
+                  onChange={setFfDate}
+                  quickChips={[
+                    { label: "Next Friday", value: getNextFridayIST() },
+                    {
+                      label: "Last Friday of this month",
+                      value: (() => {
+                        const p = parseDateParts(getTodayIST())!;
+                        return getLastFridayOfMonth(p.year, p.month);
+                      })(),
+                    },
+                  ]}
+                  warning={
+                    ffDate &&
+                    funFridays.some((f) => f.event_date === ffDate && !f.is_cancelled)
+                      ? "An event already exists on this date"
+                      : undefined
+                  }
                 />
-                <input
-                  type="time"
+                <TimePicker
+                  label="Start Time"
+                  surface="blue"
                   value={ffTime}
-                  onChange={(e) => setFfTime(e.target.value)}
-                  className="bg-ink text-cream rounded-full px-4 py-2.5 text-sm"
+                  onChange={setFfTime}
+                  presets={["15:30", "16:00", "16:30"]}
                 />
               </div>
               <input
@@ -1227,22 +1119,41 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
               </div>
               <div className="flex flex-wrap gap-3 pt-2">
                 <PillButton onClick={() => saveFunFriday.mutate()}>SAVE</PillButton>
-                {latestFF && (
-                  <>
-                    <PillButton
-                      variant="cream"
-                      onClick={() => randomPickMutation.mutate(latestFF.id)}
-                    >
-                      RANDOM PICK 2
-                    </PillButton>
-                    <PillButton
-                      variant="dark"
-                      onClick={() => announceFunFriday.mutate(latestFF.id)}
-                    >
-                      ANNOUNCE
-                    </PillButton>
-                  </>
-                )}
+                <PillButton
+                  variant="cream"
+                  onClick={() => {
+                    if (latestFF) {
+                      randomPickMutation.mutate(latestFF.id);
+                      return;
+                    }
+                    const pool = employees.filter((e) => e.role === "engineer");
+                    if (pool.length < 2) {
+                      notify("Need at least 2 engineers");
+                      return;
+                    }
+                    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+                    setFfConductors([shuffled[0].id, shuffled[1].id]);
+                  }}
+                >
+                  RANDOM PICK 2
+                </PillButton>
+                <PillButton
+                  variant="dark"
+                  onClick={async () => {
+                    if (latestFF) {
+                      announceFunFriday.mutate(latestFF.id);
+                      return;
+                    }
+                    if (ffConductors.length !== 2) {
+                      notify("Pick 2 conductors first");
+                      return;
+                    }
+                    const saved = (await saveFunFriday.mutateAsync()) as { id: number };
+                    announceFunFriday.mutate(saved.id);
+                  }}
+                >
+                  ANNOUNCE
+                </PillButton>
               </div>
             </Tile>
 
@@ -1250,14 +1161,61 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
               <h2 className="font-display-upper font-extrabold text-lg mb-3">HISTORY</h2>
               <div className="space-y-2 text-sm max-h-[240px] overflow-y-auto pr-1">
                 {funFridays.map((ff) => (
-                  <div key={ff.id} className="bg-ink rounded-2xl p-3 flex justify-between">
-                    <div>
+                  <div key={ff.id} className="bg-ink rounded-2xl p-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
                       <span className="text-lime font-bold mr-2">{ff.event_date}</span>
                       <span>{ff.activity_name || "Fun Friday"}</span>
+                      <span className="text-cream/70 ml-2 text-xs">
+                        {ff.conductors.map((c) => c.name).join(" & ") || "No conductors"}
+                      </span>
                     </div>
-                    <span className="text-cream/70">
-                      {ff.conductors.map((c) => c.name).join(" & ") || "No conductors"}
-                    </span>
+                    <div className="shrink-0 flex items-center gap-2">
+                      {ff.is_cancelled ? (
+                        <span className="text-[11px] font-bold uppercase px-2.5 py-1 rounded-full bg-card text-cream/60">
+                          CLOSED
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await apiFetch(`/api/admin/funfriday/${ff.id}/cancel`, { method: "POST" });
+                              queryClient.invalidateQueries({ queryKey: ["admin", "funfriday"] });
+                              queryClient.invalidateQueries({ queryKey: ["funfriday"] });
+                              notify("Fun Friday closed");
+                            } catch (e: unknown) {
+                              notify(e instanceof Error ? e.message : "Failed to close Fun Friday");
+                            }
+                          }}
+                          className="text-xs font-bold bg-coral text-ink px-3 py-1 rounded-full"
+                        >
+                          Close
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Edit Fun Friday ${ff.event_date}`}
+                        onClick={() => {
+                          setFfDate(ff.event_date);
+                          setFfTime(ff.start_time || "16:00");
+                          setFfActivity(ff.activity_name || "");
+                          setFfDesc("");
+                          setFfConductors(ff.conductors.map((c) => c.id));
+                          notify(`Loaded ${ff.event_date} for editing`);
+                        }}
+                        className="p-1.5 text-lime hover:bg-card rounded-full"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete Fun Friday ${ff.event_date}`}
+                        onClick={() => setDeleteFfTarget({ id: ff.id, event_date: ff.event_date })}
+                        className="p-1.5 text-coral hover:bg-card rounded-full"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1669,6 +1627,81 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                 className="w-full text-center text-sm font-bold text-cream/75 hover:text-cream min-h-[44px]"
               >
                 Cancel
+              </button>
+            </div>
+          </Tile>
+        </div>
+      )}
+
+      {deletePollTarget && (
+        <div className="fixed inset-0 bg-ink/80 flex items-center justify-center p-4 z-50">
+          <Tile className="bg-card max-w-md w-full border border-cream/20 space-y-4">
+            <h3 className="font-display-upper font-extrabold text-xl text-cream">
+              DELETE POLL?
+            </h3>
+            <p className="text-sm text-cream/85">
+              This will permanently delete the poll for{" "}
+              <span className="font-bold text-lime">{deletePollTarget.poll_date}</span> and all its
+              votes.
+            </p>
+            <div className="flex gap-2">
+              <PillButton
+                variant="cream"
+                fullWidth
+                onClick={() => setDeletePollTarget(null)}
+              >
+                CANCEL
+              </PillButton>
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetId = deletePollTarget.id;
+                  setDeletePollTarget(null);
+                  await apiFetch(`/api/admin/poll/${targetId}`, { method: "DELETE" });
+                  queryClient.invalidateQueries({ queryKey: ["admin", "polls"] });
+                  queryClient.invalidateQueries({ queryKey: ["poll"] });
+                  notify("Poll deleted");
+                }}
+                className="w-full rounded-full bg-coral text-ink font-display-upper font-extrabold text-xs px-5 py-3 shadow-[0_4px_0_#9E2A15] active:translate-y-0.5 transition-transform"
+              >
+                DELETE
+              </button>
+            </div>
+          </Tile>
+        </div>
+      )}
+
+      {deleteFfTarget && (
+        <div className="fixed inset-0 bg-ink/80 flex items-center justify-center p-4 z-50">
+          <Tile className="bg-card max-w-md w-full border border-cream/20 space-y-4">
+            <h3 className="font-display-upper font-extrabold text-xl text-cream">
+              DELETE FUN FRIDAY?
+            </h3>
+            <p className="text-sm text-cream/85">
+              This will permanently delete the Fun Friday event on{" "}
+              <span className="font-bold text-lime">{deleteFfTarget.event_date}</span>.
+            </p>
+            <div className="flex gap-2">
+              <PillButton
+                variant="cream"
+                fullWidth
+                onClick={() => setDeleteFfTarget(null)}
+              >
+                CANCEL
+              </PillButton>
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetId = deleteFfTarget.id;
+                  setDeleteFfTarget(null);
+                  await apiFetch(`/api/admin/funfriday/${targetId}`, { method: "DELETE" });
+                  queryClient.invalidateQueries({ queryKey: ["admin", "funfriday"] });
+                  queryClient.invalidateQueries({ queryKey: ["funfriday"] });
+                  notify("Fun Friday deleted");
+                }}
+                className="w-full rounded-full bg-coral text-ink font-display-upper font-extrabold text-xs px-5 py-3 shadow-[0_4px_0_#9E2A15] active:translate-y-0.5 transition-transform"
+              >
+                DELETE
               </button>
             </div>
           </Tile>

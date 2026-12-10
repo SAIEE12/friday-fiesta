@@ -28,18 +28,29 @@ interface AdminLayoutProps {
   tab: AdminTabId;
   onSelectTab: (tab: AdminTabId) => void;
   onLogout: () => void;
+  badges?: Partial<Record<AdminTabId, boolean>>;
   children: ReactNode;
 }
 
-const SIDEBAR_TABS: { id: AdminTabId; label: string }[] = [
-  { id: "dashboard", label: "Dashboard" },
-  { id: "poll", label: "Poll" },
-  { id: "employees", label: "Employees" },
-  { id: "funfriday", label: "Fun Friday" },
-  { id: "share", label: "Share & QR" },
-  { id: "notifications", label: "Notifications" },
-  { id: "game", label: "Game" },
-  { id: "settings", label: "Settings" },
+const SIDEBAR_GROUPS: { group: string; items: { id: AdminTabId; label: string }[] }[] = [
+  {
+    group: "Today",
+    items: [
+      { id: "dashboard", label: "Dashboard" },
+      { id: "poll", label: "Poll" },
+      { id: "funfriday", label: "Fun Friday" },
+      { id: "share", label: "Share & QR" },
+    ],
+  },
+  {
+    group: "Manage",
+    items: [
+      { id: "employees", label: "Employees" },
+      { id: "notifications", label: "Notifications" },
+      { id: "game", label: "Game" },
+      { id: "settings", label: "Settings" },
+    ],
+  },
 ];
 
 const MOBILE_PRIMARY: { id: AdminTabId; label: string; icon: typeof LayoutGrid }[] = [
@@ -49,7 +60,7 @@ const MOBILE_PRIMARY: { id: AdminTabId; label: string; icon: typeof LayoutGrid }
   { id: "share", label: "Share", icon: QrCode },
 ];
 
-export function AdminLayout({ tab, onSelectTab, onLogout, children }: AdminLayoutProps) {
+export function AdminLayout({ tab, onSelectTab, onLogout, badges = {}, children }: AdminLayoutProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
@@ -191,20 +202,33 @@ export function AdminLayout({ tab, onSelectTab, onLogout, children }: AdminLayou
           <div className="font-display-upper font-extrabold text-xl tracking-tight mb-8">
             FIESTA<span className="text-lime">.</span>
           </div>
-          <nav className="space-y-1.5" aria-label="Admin navigation">
-            {SIDEBAR_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onSelectTab(t.id)}
-                className={`w-full text-left px-4 py-2.5 rounded-full font-bold text-sm transition-colors min-h-[44px] cursor-pointer ${
-                  tab === t.id
-                    ? "bg-lime text-ink"
-                    : "text-cream/80 hover:text-cream hover:bg-card"
-                }`}
-              >
-                {t.label}
-              </button>
+          <nav className="space-y-5" aria-label="Admin navigation">
+            {SIDEBAR_GROUPS.map((g) => (
+              <div key={g.group} className="space-y-1">
+                <p className="px-4 text-[11px] font-bold uppercase tracking-wider text-cream/45">
+                  {g.group}
+                </p>
+                {g.items.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onSelectTab(t.id)}
+                    className={`w-full text-left px-4 py-2.5 rounded-full font-bold text-sm transition-colors min-h-[44px] cursor-pointer flex items-center justify-between ${
+                      tab === t.id
+                        ? "bg-lime text-ink"
+                        : "text-cream/80 hover:text-cream hover:bg-card"
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    {badges[t.id] && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-coral shrink-0"
+                        aria-label="Needs attention"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
         </div>
