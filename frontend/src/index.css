@@ -9,6 +9,8 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: dark;
+  accent-color: #D4FF3F;
   --ink: #0E0E10;
   --card: #1A1A1F;
   --lime: #D4FF3F;
