@@ -530,7 +530,7 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
             onAdminVote={async (employeeId, choice) => {
               if (!currentPoll) return;
               await apiFetch("/api/admin/vote", {
-                method: "POST",
+                method: "PUT",
                 body: JSON.stringify({
                   poll_id: currentPoll.id,
                   employee_id: employeeId,
