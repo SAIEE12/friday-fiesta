@@ -94,6 +94,7 @@ IST = ZoneInfo(settings.TZ)
 async def lifespan(app: FastAPI):
     import logging
     import re
+    from sqlalchemy import text
 
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
