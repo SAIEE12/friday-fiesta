@@ -52,7 +52,14 @@ export function FunFridayBoard({
     return false;
   });
 
-  if (isLoading || !funFriday || funFriday.is_cancelled || !funFriday.announced) {
+  if (
+    isLoading ||
+    !funFriday ||
+    funFriday.is_cancelled ||
+    !funFriday.announced ||
+    !funFriday.conductors ||
+    funFriday.conductors.length === 0
+  ) {
     return null;
   }
 
