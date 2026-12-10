@@ -16,6 +16,57 @@ export interface OverlayNotif {
 
 const LAST_SEEN_KEY = "fiesta_last_seen_notif_id";
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  try {
+    if (!sharedAudioCtx) {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      sharedAudioCtx = new AudioCtx();
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+if (typeof window !== "undefined") {
+  const unlockAudio = () => {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+  window.addEventListener("keydown", unlockAudio, { once: true, passive: true });
+}
+
+async function playNotificationChime() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + i * 0.12);
+      gain.gain.setValueAtTime(0.35, now + i * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.12);
+      osc.stop(now + i * 0.12 + 0.26);
+    });
+  } catch {
+    // ignore if browser blocks autoplay before interaction
+  }
+}
+
 export function NotificationOverlay({ preview }: { preview?: OverlayNotif | null }) {
   const { pathname } = useLocation();
   const prefersReduced = useReducedMotion();
@@ -38,9 +89,10 @@ export function NotificationOverlay({ preview }: { preview?: OverlayNotif | null
       next.sort((a, b) => (b.important ? 1 : 0) - (a.important ? 1 : 0));
       return next;
     });
-    if ((item.important || item.kind === "snacks_ready") && navigator.vibrate) {
-      navigator.vibrate([200, 100, 200]);
+    if (navigator.vibrate) {
+      navigator.vibrate([200, 100, 200, 100, 200]);
     }
+    playNotificationChime();
   }, []);
 
   // Listen to Service Worker postMessage
@@ -94,7 +146,7 @@ export function NotificationOverlay({ preview }: { preview?: OverlayNotif | null
   }, [isAdmin, enqueue]);
 
   const active = preview || queue[0] || null;
-  const isTakeover = Boolean(active && (active.important || active.kind === "snacks_ready"));
+  const isTakeover = Boolean(active);
 
   const dismiss = useCallback(() => {
     if (!active) return;
