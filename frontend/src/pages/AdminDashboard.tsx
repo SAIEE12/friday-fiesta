@@ -485,17 +485,19 @@ export function AdminDashboard({ onLogout }: { onLogout: () => void }) {
 
   return (
     <AdminLayout tab={tab} onSelectTab={setTab} onLogout={onLogout}>
-        {/* Header Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <div>
-            <h1 className="font-display-upper font-extrabold text-[32px] md:text-[40px] leading-none">
-              {TAB_TITLES[tab]}
-            </h1>
+        {/* Header Row (Dashboard renders its own header) */}
+        {tab !== "dashboard" && (
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+            <div>
+              <h1 className="font-display-upper font-extrabold text-[32px] md:text-[40px] leading-none">
+                {TAB_TITLES[tab]}
+              </h1>
+            </div>
+            <StickerBadge rotate="rotate-2">
+              {currentPoll?.status === "open" ? "POLL OPEN" : "CLOSED"}
+            </StickerBadge>
           </div>
-          <StickerBadge rotate="rotate-2">
-            {currentPoll?.status === "open" ? "POLL OPEN" : "CLOSED"}
-          </StickerBadge>
-        </div>
+        )}
 
         {/* TAB: DASHBOARD */}
         {tab === "dashboard" && (
