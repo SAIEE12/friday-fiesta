@@ -118,7 +118,7 @@ export function PollPage() {
   const { data: poll, isLoading: pollLoading } = useQuery<PollPublic | null>({
     queryKey: ["poll", "current"],
     queryFn: () => apiFetch("/api/poll/current"),
-    refetchInterval: 5000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: true,
   });
 
@@ -143,14 +143,14 @@ export function PollPage() {
   const { data: funFriday } = useQuery<FunFriday | null>({
     queryKey: ["funfriday", "current"],
     queryFn: () => apiFetch("/api/funfriday/current"),
-    refetchInterval: 5000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: true,
   });
 
   const { data: ffHistory = [], isLoading: ffHistoryLoading } = useQuery<FunFriday[]>({
     queryKey: ["funfriday", "history"],
     queryFn: () => apiFetch("/api/funfriday/history"),
-    refetchInterval: 5000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: true,
   });
 
@@ -175,7 +175,7 @@ export function PollPage() {
   const { data: pubSettings } = useQuery<PublicSettings>({
     queryKey: ["settings", "public"],
     queryFn: () => apiFetch("/api/settings/public"),
-    refetchInterval: 5000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: true,
   });
 
@@ -187,7 +187,7 @@ export function PollPage() {
   } | null>({
     queryKey: ["announcements", "latest"],
     queryFn: () => apiFetch("/api/announcements/latest"),
-    refetchInterval: 5000,
+    refetchInterval: 30000,
     refetchOnWindowFocus: true,
   });
   const [dismissedAnnId, setDismissedAnnId] = useState<number | null>(() => {
