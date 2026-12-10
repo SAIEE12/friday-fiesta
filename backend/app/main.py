@@ -96,6 +96,10 @@ async def lifespan(app: FastAPI):
     import re
 
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        cols = [r[1] for r in conn.execute(text("PRAGMA table_info(polls)")).fetchall()]
+        if "ignored_employee_ids" not in cols:
+            conn.execute(text("ALTER TABLE polls ADD COLUMN ignored_employee_ids TEXT NOT NULL DEFAULT '[]'"))
     pub_url = settings.PUBLIC_APP_URL
     if pub_url.startswith("http://") or re.search(r":\d+", pub_url.replace("http://", "").replace("https://", "")) or re.search(r"\d+\.\d+\.\d+\.\d+", pub_url):
         logging.getLogger("uvicorn").warning(
