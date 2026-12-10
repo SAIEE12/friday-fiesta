@@ -74,6 +74,7 @@ import { PillButton } from "../components/ui/PillButton";
 import { NamePicker } from "../components/ui/NamePicker";
 import { FunFridayBoard } from "../components/FunFridayBoard";
 import { NotifyBell } from "../components/NotifyModal";
+import { InstallBanner } from "../components/InstallBanner";
 import { formatName } from "../lib/formatName";
 
 const STORAGE_NAME_KEY = "fiesta_selected_employee_id";
@@ -117,7 +118,7 @@ export function PollPage() {
   const { data: poll, isLoading: pollLoading } = useQuery<PollPublic | null>({
     queryKey: ["poll", "current"],
     queryFn: () => apiFetch("/api/poll/current"),
-    refetchInterval: 15000,
+    refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
 
@@ -142,14 +143,14 @@ export function PollPage() {
   const { data: funFriday } = useQuery<FunFriday | null>({
     queryKey: ["funfriday", "current"],
     queryFn: () => apiFetch("/api/funfriday/current"),
-    refetchInterval: 30000,
+    refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
 
   const { data: ffHistory = [], isLoading: ffHistoryLoading } = useQuery<FunFriday[]>({
     queryKey: ["funfriday", "history"],
     queryFn: () => apiFetch("/api/funfriday/history"),
-    refetchInterval: 15000,
+    refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
 
@@ -174,7 +175,7 @@ export function PollPage() {
   const { data: pubSettings } = useQuery<PublicSettings>({
     queryKey: ["settings", "public"],
     queryFn: () => apiFetch("/api/settings/public"),
-    refetchInterval: 30000,
+    refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
 
@@ -186,7 +187,7 @@ export function PollPage() {
   } | null>({
     queryKey: ["announcements", "latest"],
     queryFn: () => apiFetch("/api/announcements/latest"),
-    refetchInterval: 30000,
+    refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
   const [dismissedAnnId, setDismissedAnnId] = useState<number | null>(() => {
@@ -280,7 +281,8 @@ export function PollPage() {
     <div className="min-h-[100dvh] bg-ink text-cream">
       {/* SNACKS POLL SECTION */}
       <div ref={pollSectionRef} className="min-h-[100dvh] bg-ink text-cream pb-8">
-        <header className="max-w-[1100px] mx-auto px-4 pt-5 pb-3 flex items-center justify-between">
+        <InstallBanner />
+        <header className="max-w-[1100px] mx-auto px-4 pt-4 pb-3 flex items-center justify-between">
           <span className="font-display-upper font-extrabold text-xl tracking-tight">
             FIESTA<span className="text-lime">.</span>
           </span>
